@@ -1,8 +1,6 @@
 <div align="center">
 
-<img src="public/figures/nifty_pulse_hero.jpg" alt="Nifty Pulse banner" width="100%" />
-
-# NIFTY PULSE
+<img src="public/figures/nifty_pulse_banner.jpg" alt="Nifty Pulse" width="100%" />
 
 **A leakage-tested machine-learning trading research pipeline for Indian equities (NSE)**
 
