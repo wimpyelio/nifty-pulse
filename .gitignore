@@ -1,0 +1,18 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# Local AI Studio artifacts
+.aistudio/
+
+# Generated bundle and public-facing asset exclusions
+/deliverables/
+/public/assets/
+
+# Intentionally excluded dependency lockfile
+/bun.lock

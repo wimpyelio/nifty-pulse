@@ -1,0 +1,8 @@
+strategy,simulation_mode,total_return_pct,cagr_pct,ann_volatility_pct,sharpe_ratio,sharpe_excess_inr,sortino_ratio,max_drawdown_pct,calmar_ratio,win_rate_pct,avg_win_pct,avg_loss_pct,profit_factor,total_trades,final_equity_inr,avg_open_positions
+Probability Top-K Momentum,Exact Capital (INR 10L),-0.19,-0.08,6.47,0.02,-0.985,0.017,-7.75,-0.01,48.0,3.044,-2.79,1.007,200,996937.98,1.68
+Probability Top-K Momentum,Vectorized,0.57,0.24,6.43,0.07,-0.941,0.059,-7.78,0.031,48.29,0.462,-0.351,1.024,596,1005733.96,
+Vol-Filtered Risk-Managed Long,Exact Capital (INR 10L),-0.81,-0.34,4.19,-0.061,-1.61,-0.041,-5.03,-0.068,48.57,3.076,-2.543,1.142,175,990733.34,1.37
+Vol-Filtered Risk-Managed Long,Vectorized,-0.33,-0.14,4.69,-0.006,-1.393,-0.004,-6.04,-0.023,52.73,0.483,-0.401,0.998,596,996741.25,
+Market-Neutral Long-Short,Exact Capital (INR 10L),0.08,0.03,2.51,0.025,-2.563,0.021,-2.89,0.011,49.57,3.004,-2.921,1.011,115,1000296.95,0.96
+Market-Neutral Long-Short,Vectorized,0.71,0.3,3.55,0.102,-1.727,0.076,-4.59,0.066,51.43,0.329,-0.256,1.038,596,1007138.44,
+Nifty 50 Buy & Hold (^NSEI),Benchmark,5.67,2.36,13.38,0.241,-0.245,0.366,-15.77,0.15,50.17,0.634,-0.612,1.042,596,1056674.28,

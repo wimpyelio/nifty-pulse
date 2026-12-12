@@ -1,0 +1,44 @@
+# Python & virtual environments
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+.pytest_cache/
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+
+# Large data files (never commit raw or processed market data)
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+
+# Saved binary model artifacts
+models/*.joblib
+models/*.pkl
+models/*.ubj
+!models/.gitkeep
+
+# Large generated parquet predictions (keep lightweight CSV/JSON summaries)
+outputs/predictions/*.parquet
+!outputs/predictions/.gitkeep
+!outputs/simulations/.gitkeep
+!outputs/reports/.gitkeep
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log
+
+# Exclude project planning / prompt specification files if present
+01_PRD*.md
+02_Requirements*.md
+03_Project_In_and_Out*.md
+04_Folder_Structure*.md
+05_Agent_Prompt*.md
+
