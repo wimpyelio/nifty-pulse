@@ -65,14 +65,13 @@ The nominal data-coverage window and the model-evaluation window are different: 
 
 The pipeline separates data ingestion, feature engineering, model training, strategy simulation, and performance reporting.
 
-```mermaid
 flowchart LR
-    A[ yfinance: 55 NSE equities + Nifty 50<br/>Macro indicators + World Bank API ] -->|Fresh download / incremental / offline| B[src/data_download.py<br/>OHLC and corporate-action adjustment]
-    B --> C[src/features.py<br/>138,784 rows · 68 predictive features]
-    C -->|Train through 2022-12-30<br/>5-trading-day embargo| D[src/models.py<br/>4-fold TimeSeriesSplit CV]
-    D -->|Validation: 2023–2024<br/>Freeze threshold τ* = 0.58| E[src/strategies.py<br/>3 strategies · vectorized and ₹10L capital-aware]
-    E --> F[src/metrics.py + outputs/<br/>CAGR · Sharpe · Max Drawdown · Regime Attribution]
-```
+    A["Market data<br/>55 NSE equities + Nifty 50"] --> B["Data ingestion<br/>src/data_download.py"]
+    M["Macro data<br/>Market indicators + World Bank"] --> B
+    B --> C["Feature engineering<br/>src/features.py<br/>138,784 rows · 68 predictors"]
+    C --> D["Model training<br/>src/models.py<br/>Chronological CV + 5-day embargo"]
+    D --> E["Strategy simulation<br/>src/strategies.py<br/>3 strategies · ₹10,00,000 capital"]
+    E --> F["Performance reporting<br/>src/metrics.py + outputs/<br/>CAGR · Sharpe · Max Drawdown"]
 
 ### 2. Data engineering and leakage controls
 
