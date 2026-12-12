@@ -1,4 +1,3 @@
-```markdown
 <div align="center">
 
 <img src="outputs/reports/figures/nifty_pulse_hero.jpg" alt="Nifty Pulse — NSE Quantitative Trading Research System Banner" width="100%" />
@@ -64,7 +63,6 @@ flowchart LR
     C -->|Train ≤ 2022-12-30<br/>5d Embargo| D[src/models.py<br/>TimeSeriesSplit 4-Fold CV]
     D -->|Val 2023–2024<br/>Freeze τ* = 0.58| E[src/strategies.py<br/>3 Strategies · Vectorized + Exact INR 10L]
     E --> F[src/metrics.py & outputs/<br/>CAGR · Sharpe · MaxDD · Regime Attribution]
-```
 
 ### 2. Data Engineering & Strict Anti-Leakage Controls
 
