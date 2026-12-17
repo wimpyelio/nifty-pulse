@@ -58,11 +58,12 @@ Test period: **2024-07-08 to 2026-12-04**. Start capital **₹10,00,000**. Cost 
 Needs Python 3.10+ and Git. The Python project is in the inner `nifty-pulse/` folder.
 
 ```bash
-# Run the integrity suite
-python -m unittest tests/test_pipeline_integrity.py -v
+git clone https://github.com/wimpyelio/nifty-pulse.git
+cd nifty-pulse/nifty-pulse
 
-# Rebuild reports and simulations from the local cache (offline)
-python scripts/run_pipeline.py
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
 
 python scripts/run_pipeline.py --live    # first run: download data (needs internet)
 python scripts/run_pipeline.py           # later runs: rebuild from the local cache
@@ -78,7 +79,7 @@ Open what you need.
 <details>
 <summary><b>All 11 simulation rows:</b> static, walk-forward and vectorized modes</summary>
 
-This is a research pipeline for cross-sectional prediction of whether a stock beats the Nifty 50 over the forward five-trading-day target window. The offline run covered 55 tickers from 2016-03-31 through 2026-12-11. There are 138,784 `(Date, Ticker)` rows and all pairs are unique; 138,509 rows are labeled and 275 are unlabeled live rows.
+<br>
 
 Sharpe is `sharpe_excess_inr`: daily returns less the 6.5% cash rate, annualized. IR is the Information Ratio against the Nifty 50. `n/a` means the benchmark is not tested against itself.
 
@@ -305,7 +306,7 @@ flowchart LR
 </details>
 
 <details>
-<summary>Limitations</summary>
+<summary><b>Limitations:</b> read before trusting any number above</summary>
 
 <br>
 
@@ -323,7 +324,7 @@ flowchart LR
 <details>
 <summary><b>What changed from v2 to v3.0:</b> results got worse, and the README says so</summary>
 
-The following are templates only; no scheduled workflow is tracked in this repository. The flags below are present in `scripts/run_pipeline.py`. Live scheduling requires network access. A GitHub-hosted runner has no persistent local parquet cache unless one is configured.
+<br>
 
 | Strategy | v2 README CAGR | v3.0 CAGR (static exact) |
 |---|---:|---:|
@@ -361,10 +362,7 @@ Live scheduling needs network access. A GitHub-hosted runner has no local data c
 <details>
 <summary><b>Web workbench:</b> React and TypeScript app for exploring the results</summary>
 
-| Theme | Screenshot |
-|---|---|
-| Light | ![Light workbench screenshot](outputs/reports/figures/workbench_light.png) |
-| Dark | ![Dark workbench screenshot](outputs/reports/figures/workbench_dark.png) |
+<br>
 
 The workbench lives at the repository root, outside the Python project: [`src/App.tsx`](src/App.tsx), with report snapshots in [`src/data/`](src/data/). Run it from the repository root:
 
@@ -408,7 +406,7 @@ Hosted version: [nifty-pulse.netlify.app](https://nifty-pulse.netlify.app/)
     └── models/                # saved model, not committed
 ```
 
-This layout follows the tracked Python project tree. The generated model and parquet data are local artifacts, not tracked source files.
+</details>
 
 <details>
 <summary><b>Where each number comes from</b></summary>
