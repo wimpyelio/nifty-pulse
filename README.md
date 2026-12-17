@@ -2,77 +2,148 @@
 
 <img src="outputs/reports/figures/nifty_pulse_hero.jpg" alt="Nifty Pulse quantitative research banner" width="100%" />
 
-# NIFTY PULSE
-### Reproducible, out-of-sample research on NSE equities
+**Can machine learning beat the Nifty 50 after costs?**<br>
+A reproducible, leakage-tested answer on 55 NSE stocks. Short answer: not yet, and here is exactly why.
 
-**55 stocks · 74 model features · 5 candidate models · 4 strategies (3 ML + 1 timing rule)**
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-1E3A5F?style=flat-square)
+![Tests](https://img.shields.io/badge/integrity%20tests-6%20passing-2E7D32?style=flat-square)
 
-[Results](#01--results) · [Run it](#03--run-it) · [Details](#04--details) · [Python source](src/) · [Pipeline outputs](outputs/reports/)
+55 stocks · 74 model features · 5 candidate models · 4 strategies · 597 out-of-sample trading days
+
+[Results](#results) · [Run it](#run-it) · [Details](#details) · [Python source](nifty-pulse/src/) · [Pipeline outputs](nifty-pulse/outputs/reports/)
 
 </div>
 
 > [!WARNING]
-> **The strategies do not beat Nifty 50 after costs.** The best strategy is the rule-only timing baseline at **2.32% CAGR**, below the benchmark's **2.36%**. The validation-selected RandomForest has **0.5109 test ROC-AUC**. The ensemble's test AUC is 0.5113, but the model-selection rule uses validation data, not test results.
+> **After costs, none of the four strategies beat the Nifty 50.** The best one, a simple rule with no machine learning, earned **2.32% a year** against the index's **2.36%**. The selected model's test ROC-AUC is **0.5109**, barely above a coin flip (0.50).
+>
+> **Five of the 74 features are placeholders.** The NSE delivery archive returned an access error (HTTP 403), so those features hold neutral values in this run.
 
-Research and engineering demonstration only; this project is not investment advice.
+Research and engineering project. Not investment advice.
 
-## 01 — Results
+## Why this project exists
 
-All rows use the generated out-of-sample simulation report. The risk-adjusted Sharpe column is `sharpe_excess_inr`: daily portfolio returns less the configured annual cash rate, annualized. Information Ratio (`IR`) is relative to Nifty 50. `n/a` for the index's IR and alpha statistics means the benchmark is not tested against itself (zero tracking error).
+A trading idea can look profitable on a chart and still fail in real conditions. Nifty Pulse puts ideas through the checks that charts skip.
 
-| Strategy | Simulation mode | CAGR | IR vs Nifty | Sharpe vs 6.5% cash rate | Alpha t (p-value) | Max drawdown | Final equity |
+| Out-of-sample by design | Honest about costs | Open to inspection |
+|---|---|---|
+| Train, validation and test data are split by time, with embargo gaps and a test that catches future data leaking into past features. | Every trade pays 15 bps per side. Idle cash earns 6.5%. Every strategy is compared with the Nifty 50. | One script rebuilds everything. Seed 42, six integrity tests, and a web workbench for exploring the results. |
+
+## Results
+
+Test period: **2024-07-08 to 2026-12-04**. Start capital **₹10,00,000**. Cost **15 bps per side**. Idle cash earns **6.5% a year**. Each model is fitted once on past data, then tested on later data it never saw (the "static exact" simulation).
+
+| Portfolio | CAGR | Sharpe vs 6.5% cash | Max drawdown | Final equity |
+|---|---:|---:|---:|---:|
+| Probability Top-K Momentum | −6.50% | −0.690 | −32.61% | ₹8,51,809 |
+| Vol-Filtered Risk-Managed Long | −5.35% | −0.836 | −28.14% | ₹8,76,840 |
+| Market-Neutral Long-Short | −4.17% | −1.700 | −12.49% | ₹9,03,339 |
+| Rule-Only Nifty 50 Timing (no ML) | **+2.32%** | −0.451 | −11.27% | ₹10,54,170 |
+| **Nifty 50 buy and hold** | **+2.36%** | −0.245 | −15.77% | ₹10,56,674 |
+
+<p align="center">
+  <img src="nifty-pulse/outputs/reports/figures/equity_drawdown_vs_nifty50.png" alt="Out-of-sample equity and drawdown for every strategy against the Nifty 50" width="100%" />
+</p>
+
+### What the test found
+
+1. **Costs decided the outcome.** Before costs, Top-K Momentum earned +8.20% a year. It then paid ₹3,05,045 in trading costs and finished at −6.50%.
+2. **The signal is close to noise.** Test ROC-AUC across the five models is 0.506 to 0.511. Validation AUC is below 0.50 for all five (0.4886 to 0.4976).
+3. **A simple rule matched the index.** The timing rule tied the Nifty 50 on return and had a smaller drawdown (−11.27% against −15.77%).
+4. **Re-rolling the portfolio does not rescue them.** In 200 Monte Carlo draws per strategy, at most 0.5% beat the Nifty 50.
+5. **No positive result is significant.** No strategy with a positive CAGR is statistically significant at 5%. The only two significant alphas, both from the market-neutral strategy, are negative.
+
+## Run it
+
+Needs Python 3.10+ and Git. The Python project is in the inner `nifty-pulse/` folder.
+
+```bash
+# Run the integrity suite
+python -m unittest tests/test_pipeline_integrity.py -v
+
+# Rebuild reports and simulations from the local cache (offline)
+python scripts/run_pipeline.py
+
+python scripts/run_pipeline.py --live    # first run: download data (needs internet)
+python scripts/run_pipeline.py           # later runs: rebuild from the local cache
+python -m unittest tests/test_pipeline_integrity.py -v
+```
+
+Prefer a visual tour? From the repository root, run `npm install` then `npm run dev` and open `http://localhost:3000`.
+
+## Details
+
+Open what you need.
+
+<details>
+<summary><b>All 11 simulation rows:</b> static, walk-forward and vectorized modes</summary>
+
+This is a research pipeline for cross-sectional prediction of whether a stock beats the Nifty 50 over the forward five-trading-day target window. The offline run covered 55 tickers from 2016-03-31 through 2026-12-11. There are 138,784 `(Date, Ticker)` rows and all pairs are unique; 138,509 rows are labeled and 275 are unlabeled live rows.
+
+Sharpe is `sharpe_excess_inr`: daily returns less the 6.5% cash rate, annualized. IR is the Information Ratio against the Nifty 50. `n/a` means the benchmark is not tested against itself.
+
+| Strategy | Mode | CAGR | IR vs Nifty | Sharpe vs 6.5% cash | Alpha t (p-value) | Max drawdown | Final equity |
 |---|---|---:|---:|---:|---:|---:|---:|
-| Probability Top-K Momentum | Static exact | -6.50% | -0.810 | -0.690 | -1.242 (0.2145) | -32.61% | ₹851,809.15 |
-| Probability Top-K Momentum | Walk-forward | -5.83% | -0.713 | -0.647 | -1.105 (0.2698) | -32.25% | ₹866,377.03 |
-| Probability Top-K Momentum | Vectorized | +0.50% | -0.126 | -0.270 | -0.191 (0.8486) | -25.06% | ₹1,011,850.22 |
-| Vol-Filtered Risk-Managed Long | Static exact | -5.35% | -0.829 | -0.836 | -1.513 (0.1309) | -28.14% | ₹876,840.46 |
-| Vol-Filtered Risk-Managed Long | Walk-forward | -5.60% | -0.825 | -0.882 | -1.560 (0.1192) | -31.29% | ₹871,382.95 |
-| Vol-Filtered Risk-Managed Long | Vectorized | -2.05% | -0.451 | -0.524 | -0.808 (0.4195) | -26.14% | ₹952,138.06 |
-| Market-Neutral Long-Short | Static exact | -4.17% | -0.548 | -1.700 | -2.598 (0.0096) | -12.49% | ₹903,338.88 |
-| Market-Neutral Long-Short | Walk-forward | +0.23% | -0.210 | -1.006 | -1.500 (0.1342) | -9.60% | ₹1,004,503.84 |
-| Market-Neutral Long-Short | Vectorized | -7.46% | -0.783 | -1.759 | -2.700 (0.0071) | -18.03% | ₹832,561.61 |
-| Rule-Only Nifty 50 Timing | Exact capital | +2.32% | -0.056 | -0.451 | -0.592 (0.5541) | -11.27% | ₹1,054,169.87 |
-| Nifty 50 Buy & Hold | Benchmark | +2.36% | n/a | -0.245 | n/a (benchmark) | -15.77% | ₹1,056,674.28 |
+| Probability Top-K Momentum | Static exact | −6.50% | −0.810 | −0.690 | −1.242 (0.2145) | −32.61% | ₹8,51,809 |
+| Probability Top-K Momentum | Walk-forward | −5.83% | −0.713 | −0.647 | −1.105 (0.2698) | −32.25% | ₹8,66,377 |
+| Probability Top-K Momentum | Vectorized | +0.50% | −0.126 | −0.270 | −0.191 (0.8486) | −25.06% | ₹10,11,850 |
+| Vol-Filtered Risk-Managed Long | Static exact | −5.35% | −0.829 | −0.836 | −1.513 (0.1309) | −28.14% | ₹8,76,840 |
+| Vol-Filtered Risk-Managed Long | Walk-forward | −5.60% | −0.825 | −0.882 | −1.560 (0.1192) | −31.29% | ₹8,71,383 |
+| Vol-Filtered Risk-Managed Long | Vectorized | −2.05% | −0.451 | −0.524 | −0.808 (0.4195) | −26.14% | ₹9,52,138 |
+| Market-Neutral Long-Short | Static exact | −4.17% | −0.548 | −1.700 | −2.598 (0.0096) | −12.49% | ₹9,03,339 |
+| Market-Neutral Long-Short | Walk-forward | +0.23% | −0.210 | −1.006 | −1.500 (0.1342) | −9.60% | ₹10,04,504 |
+| Market-Neutral Long-Short | Vectorized | −7.46% | −0.783 | −1.759 | −2.700 (0.0071) | −18.03% | ₹8,32,562 |
+| Rule-Only Nifty 50 Timing | Exact capital | +2.32% | −0.056 | −0.451 | −0.592 (0.5541) | −11.27% | ₹10,54,170 |
+| Nifty 50 Buy and Hold | Benchmark | +2.36% | n/a | −0.245 | n/a | −15.77% | ₹10,56,674 |
 
-**Source:** `outputs/simulations/strategy_comparison.csv`; fields `strategy`, `simulation_mode`, `cagr_pct`, `information_ratio`, `sharpe_excess_inr`, `alpha_t_stat`, `alpha_p_value`, `max_drawdown_pct`, and `final_equity_inr`.
+Every mode has a negative Information Ratio against the Nifty 50.
 
-Every strategy mode has a negative Information Ratio versus Nifty 50. Only Market-Neutral Static Exact and Market-Neutral Vectorized have `|alpha t| > 2`; both are significantly negative, not positive. No positive-CAGR strategy is statistically significant at the 5% level.
+</details>
 
-![Generated out-of-sample equity and drawdown comparison](outputs/reports/figures/equity_drawdown_vs_nifty50.png)
+<details>
+<summary><b>Cost breakdown:</b> static gross returns of +5% to +8% turned negative after costs</summary>
 
-### Monte Carlo spread
+<br>
+
+Gross CAGR is the zero-cost simulation. Net CAGR includes 15 bps per side.
+
+| Strategy | Mode | Gross CAGR | Cost paid | Net CAGR |
+|---|---|---:|---:|---:|
+| Probability Top-K Momentum | Static exact | +8.20% | ₹3,05,045 | −6.50% |
+| Probability Top-K Momentum | Walk-forward | +8.98% | ₹3,08,618 | −5.83% |
+| Probability Top-K Momentum | Vectorized | +8.30% | ₹1,70,453 | +0.50% |
+| Vol-Filtered Risk-Managed Long | Static exact | +8.36% | ₹2,91,277 | −5.35% |
+| Vol-Filtered Risk-Managed Long | Walk-forward | +8.08% | ₹2,89,279 | −5.60% |
+| Vol-Filtered Risk-Managed Long | Vectorized | +5.71% | ₹1,67,330 | −2.05% |
+| Market-Neutral Long-Short | Static exact | +4.98% | ₹2,09,601 | −4.17% |
+| Market-Neutral Long-Short | Walk-forward | +9.80% | ₹2,17,764 | +0.23% |
+| Market-Neutral Long-Short | Vectorized | −0.27% | ₹1,60,126 | −7.46% |
+| Rule-Only Nifty 50 Timing | Exact capital | +3.88% | ₹37,073 | +2.32% |
+| Nifty 50 Buy and Hold | Benchmark | +2.36% | ₹0 | +2.36% |
+
+</details>
+
+<details>
+<summary><b>Monte Carlo:</b> at most 0.5% of 200 random draws beat the Nifty 50</summary>
+
+<br>
 
 | Strategy | CAGR p05 | CAGR median | CAGR p95 | Draws beating Nifty 50 |
 |---|---:|---:|---:|---:|
-| Probability Top-K Momentum | -11.51% | -5.75% | +0.10% | 0.5% |
-| Vol-Filtered Risk-Managed Long | -9.11% | -5.17% | -0.34% | 0.0% |
-| Market-Neutral Long-Short | -9.01% | -5.26% | -0.91% | 0.0% |
+| Probability Top-K Momentum | −11.51% | −5.75% | +0.10% | 0.5% |
+| Vol-Filtered Risk-Managed Long | −9.11% | −5.17% | −0.34% | 0.0% |
+| Market-Neutral Long-Short | −9.01% | −5.26% | −0.91% | 0.0% |
 
-The pipeline ran 200 slot-selection draws for each ML strategy. The timing rule and buy-and-hold benchmark do not have Monte Carlo outputs; the pipeline does not compute those entries.
+Each ML strategy ran 200 slot-selection draws. The timing rule and the benchmark have no Monte Carlo output.
 
-**Source:** `outputs/reports/pipeline_summary.json`; fields `simulation.strategies.*.monte_carlo.runs`, `cagr_p05_pct`, `cagr_median_pct`, `cagr_p95_pct`, and `benchmark_beating_prob`.
+</details>
 
-### Cost decomposition
+<details>
+<summary><b>Walk-forward check:</b> validation AUC does not reliably carry into the next test window</summary>
 
-Gross CAGR is the zero-cost simulation; net CAGR includes the simulated transaction costs. Every simulation mode emitted by the comparison report is shown.
+<br>
 
-| Strategy | Mode | Gross CAGR (0 bps) | Cost paid | Net CAGR |
-|---|---|---:|---:|---:|
-| Probability Top-K Momentum | Static exact | +8.20% | ₹305,045.39 | -6.50% |
-| Probability Top-K Momentum | Walk-forward | +8.98% | ₹308,618.19 | -5.83% |
-| Probability Top-K Momentum | Vectorized | +8.30% | ₹170,452.79 | +0.50% |
-| Vol-Filtered Risk-Managed Long | Static exact | +8.36% | ₹291,276.78 | -5.35% |
-| Vol-Filtered Risk-Managed Long | Walk-forward | +8.08% | ₹289,278.73 | -5.60% |
-| Vol-Filtered Risk-Managed Long | Vectorized | +5.71% | ₹167,329.62 | -2.05% |
-| Market-Neutral Long-Short | Static exact | +4.98% | ₹209,600.73 | -4.17% |
-| Market-Neutral Long-Short | Walk-forward | +9.80% | ₹217,764.48 | +0.23% |
-| Market-Neutral Long-Short | Vectorized | -0.27% | ₹160,126.16 | -7.46% |
-| Rule-Only Nifty 50 Timing | Exact capital | +3.88% | ₹37,073.24 | +2.32% |
-| Nifty 50 Buy & Hold | Benchmark | +2.36% | ₹0.00 | +2.36% |
-
-**Source:** `outputs/simulations/strategy_comparison.csv`; fields `gross_cagr_pct`, `total_cost_paid_inr`, and `cagr_pct`.
-
-### Walk-forward validation decay
+The model is refitted every six months and tested on the window that follows.
 
 | Refit date | Chosen classifier | Validation AUC | Following test AUC |
 |---|---|---:|---:|
@@ -82,300 +153,281 @@ Gross CAGR is the zero-cost simulation; net CAGR includes the simulated transact
 | 2026-01-08 | XGBoost | 0.5189 | 0.4992 |
 | 2026-07-08 | XGBoost | 0.4990 | 0.5238 |
 
-Validation AUC varies by refit window and does not consistently carry into the following test window.
-
-**Source:** `outputs/reports/pipeline_summary.json`; fields `modeling.walk_forward.folds[].refit_date`, `chosen_classifier`, `val_auc`, and `test_auc`.
-
-## 02 — What changed in v3.0
-
-This comparison uses the older v2 results recorded in Git history and the current static exact-capital simulation. The historical README values are not outputs of this session; the current column is from the generated comparison CSV.
-
-| Strategy | v2 README CAGR | Current v3.0 CAGR |
-|---|---:|---:|
-| Probability Top-K Momentum | -0.08% | -6.50% |
-| Vol-Filtered Risk-Managed Long | -0.34% | -5.35% |
-| Market-Neutral Long-Short | +0.03% | -4.17% |
-| Nifty 50 Buy & Hold | +2.36% | +2.36% |
-
-**Sources:** historical values from `git show 0de8be2:nifty-pulse/README.md`; current values from `outputs/simulations/strategy_comparison.csv`, selecting the `Static Exact` rows and the benchmark row. The current strategy results are worse than the historical README figures; this README reports that change rather than carrying forward the older claims.
-
-## 03 — Run it
-
-Run these commands from the `nifty-pulse/` directory, with dependencies from `requirements.txt` installed:
-
-```bash
-# Run the integrity suite
-python -m unittest tests/test_pipeline_integrity.py -v
-
-# Rebuild reports and simulations from the local cache (offline)
-python scripts/run_pipeline.py
-
-# Replay a real semi-annual refit date using the saved model
-python scripts/run_pipeline.py --as-of 2025-01-08 --predict-only
-```
-
-All three commands were run successfully in this session. The integrity suite contains six tests, not five. The `--as-of` command uses the saved model and writes `outputs/predictions/latest_signals.csv`. Use `--live` to download data when a local cache is unavailable. The generated plots are in `outputs/reports/figures/`; this project does not have an `outputs/figures/` directory.
-
-## 04 — Details
+</details>
 
 <details>
-<summary>Context and data</summary>
+<summary><b>Market regimes and tickers:</b> every strategy lagged in bull markets</summary>
 
-This is a research pipeline for cross-sectional prediction of whether a stock beats the Nifty 50 over the forward five-trading-day target window. The offline run covered 55 tickers from 2016-03-31 through 2026-12-11. There are 138,784 `(Date, Ticker)` rows and all pairs are unique; 138,509 rows are labeled and 275 are unlabeled live rows.
+<br>
 
-The loaded delivery data has no observations: the report records zero delivery rows, zero covered trading days, and 0.0% coverage, with status `archive_blocked_403_neutral_fallback`. The delivery-cache start date is **n/a (not computed by the pipeline because no delivery frame was loaded)**. Do not interpret delivery features as measured delivery signals in this run.
+**Cumulative return by regime**
 
-**Sources:** `outputs/reports/eda_summary.json` fields `total_rows`, `labeled_rows`, `unlabeled_live_rows`, `unique_tickers`, `date_start`, `date_end`, and `delivery_coverage`; `data/processed/unified_nse_features.parquet` for unique `(Date, Ticker)` pairs. `data/raw/nse_delivery.parquet` was absent.
+| Regime | Days | Nifty 50 | Top-K | Vol-Filtered | Market-Neutral | Timing rule |
+|---|---:|---:|---:|---:|---:|---:|
+| Bull trend | 290 | +44.37% | +40.17% | +30.73% | +1.73% | +15.94% |
+| Pullback / sideways | 193 | −17.93% | −21.64% | −25.72% | −3.23% | −13.36% |
+| High-VIX stress | 113 | −10.81% | −22.33% | −9.57% | −8.16% | +5.09% |
+
+In bull markets every strategy lagged the index. In pullbacks only the market-neutral strategy and the timing rule beat it. In high-VIX stress, the Vol-Filtered, market-neutral and timing strategies beat it.
+
+<img src="nifty-pulse/outputs/reports/figures/regime_alpha_attribution.png" alt="Regime attribution" width="100%" />
+
+**Largest and smallest ticker P&L (static exact)**
+
+| Strategy | Best | P&L | Worst | P&L |
+|---|---|---:|---|---:|
+| Top-K Momentum | `SHRIRAMFIN.NS` | ₹51,945 | `PIIND.NS` | −₹42,854 |
+| Top-K Momentum | `TRENT.NS` | ₹38,237 | `ASIANPAINT.NS` | −₹32,403 |
+| Vol-Filtered | `SHRIRAMFIN.NS` | ₹30,753 | `ASIANPAINT.NS` | −₹29,898 |
+| Vol-Filtered | `TRENT.NS` | ₹28,722 | `HEROMOTOCO.NS` | −₹26,797 |
+| Market-Neutral | `TRENT.NS` | ₹16,519 | `DIVISLAB.NS` | −₹38,287 |
+| Market-Neutral | `BPCL.NS` | ₹12,885 | `AUROPHARMA.NS` | −₹18,703 |
 
 </details>
 
 <details>
-<summary>Architecture</summary>
+<summary><b>Models:</b> five candidates, RandomForest selected on validation data</summary>
+
+<br>
+
+The target is `beats_nifty_5d`: does the stock beat the Nifty 50 over the next five trading days? Brier score and excess-hit rate (top-decile precision) are from the test split.
+
+| Model | CV AUC | Validation AUC | Test AUC | Threshold | Excess-hit rate | Brier |
+|---|---:|---:|---:|---:|---:|---:|
+| DecisionTree | 0.5025 | 0.4964 | 0.5065 | 0.48 | 51.25% | 0.2514 |
+| **RandomForest** | 0.5123 | 0.4976 | 0.5109 | 0.48 | 51.47% | 0.2500 |
+| XGBoost | 0.5082 | 0.4886 | 0.5111 | 0.48 | 51.78% | 0.2501 |
+| HistGradientBoosting | 0.5067 | 0.4928 | 0.5061 | 0.50 | 51.60% | 0.2503 |
+| Ensemble (RandomForest + XGBoost) | 0.5102 | 0.4924 | 0.5113 | 0.48 | 51.46% | 0.2500 |
+
+The ensemble's test AUC is slightly higher, but selection uses validation data only. All test AUCs sit close to 0.5, which is little evidence of real predictive power.
+
+<img src="nifty-pulse/outputs/reports/figures/feature_importance_models.png" alt="Model feature importance and validation results" width="100%" />
+
+</details>
+
+<details>
+<summary><b>Strategies:</b> entry rules, sizing and risk limits</summary>
+
+<br>
+
+All capital-aware simulations start with ₹10,00,000, charge 15 bps per side and rebalance every five trading days. Idle cash earns 6.5% a year.
+
+| Strategy | Rule |
+|---|---|
+| Probability Top-K Momentum | Ranks eligible stocks by model score and holds up to 10 positions. New entries need at least 3 names with predicted probability of 0.50 or more, otherwise capital stays in cash. |
+| Vol-Filtered Risk-Managed Long | Same entry gate, volatility-aware sizing, a −4% stop per trade, and half exposure when the India VIX z-score is above 1.5. |
+| Market-Neutral Long-Short | Up to 8 long and 8 short names, subject to the same breadth gate. |
+| Rule-Only Nifty 50 Timing | Holds the Nifty when its SMA50 ratio is zero or positive, half exposure above the VIX stress level, and cash when below the SMA50. No ML. |
+
+The test predictions cover 597 trading dates. The breadth gate blocked new entries on 4 of 120 rebalance opportunities. Average open positions in the static exact simulations: 9.65 (Top-K), 8.85 (Vol-Filtered) and 9.65 (Market-Neutral).
+
+</details>
+
+<details>
+<summary><b>Features:</b> 44 numeric and 30 dummy inputs, five of them placeholders</summary>
+
+<br>
+
+| Numeric group | Count |
+|---|---:|
+| Returns and lags | 9 |
+| Technical indicators | 16 |
+| NSE-specific engineered | 7 |
+| NSE delivery microstructure | 5 |
+| Macro and alternative | 7 |
+| **Numeric total** | **44** |
+| Dummy variables (calendar, sector) | 30 |
+| **Total model inputs** | **74** |
+
+Four target columns are carried separately and are not model inputs.
+
+**Delivery data:** the archive returned HTTP 403, so the report records 0 delivery rows, 0 covered trading days and 0.0% coverage. The five delivery features use a neutral fallback and carry no measured signal.
+
+</details>
+
+<details>
+<summary><b>Data, splits and leakage controls:</b> chronological splits with embargo gaps</summary>
+
+<br>
+
+The offline run covers 55 tickers from 2016-03-31 to 2026-12-11: 138,784 unique `(Date, Ticker)` rows, of which 138,509 are labeled and 275 are live rows without labels.
+
+| Split | Dates | Trading days | Rows |
+|---|---|---:|---:|
+| Train | 2016-03-31 to 2022-12-30 | 1,570 | 86,350 |
+| Validation | 2023-01-09 to 2024-06-28 | 360 | 19,800 |
+| Test | 2024-07-08 to 2026-12-04 | 597 | 31,809 |
+
+The six integrity tests in [`test_pipeline_integrity.py`](nifty-pulse/tests/test_pipeline_integrity.py) check:
+
+1. Changing prices, macro or delivery data after a cutoff leaves earlier feature rows unchanged.
+2. The NSE delivery file parsers and delivery ratios.
+3. Splits are chronological and non-overlapping, with embargo gaps.
+4. Cash accrual, ranking allocation and capital reconcile to the paisa.
+5. Benchmark-relative statistics, costs, Monte Carlo fields, and undefined metrics for cash-only portfolios.
+6. Historical replay gives consistent results across three dates.
+
+</details>
+
+<details>
+<summary><b>How it works:</b> from raw data to simulation report</summary>
+
+<br>
 
 ```mermaid
 flowchart LR
-    A[Local or live market data] --> B[data_download.py]
-    B --> C[features.py]
-    C --> D[models.py]
-    D --> E[strategies.py]
-    E --> F[metrics.py]
-    F --> G[Reports, simulations, predictions]
-    H[config.py] --> B
-    H --> C
-    H --> D
-    H --> E
-    H --> F
-    I[scripts/run_pipeline.py] --> J[pipeline.py]
-    J --> B
-    J --> C
-    J --> D
-    J --> E
-    J --> F
+    A["Market data<br/>local or live"] --> B["data_download.py"]
+    B --> C["features.py"]
+    C --> D["models.py"]
+    D --> E["strategies.py"]
+    E --> F["metrics.py"]
+    F --> G["Reports, simulations,<br/>predictions"]
+    H["config.py"] -.-> B
+    H -.-> C
+    H -.-> D
+    H -.-> E
+    H -.-> F
 ```
 
-`pipeline.py` orchestrates the stages; `scripts/run_pipeline.py` exposes offline, live, incremental, and historical replay modes. `config.py` holds shared settings. Core implementation files are `src/data_download.py`, `src/features.py`, `src/models.py`, `src/strategies.py`, and `src/metrics.py`.
+`pipeline.py` runs the stages in order, and `scripts/run_pipeline.py` is the command-line entry point. `config.py` holds the shared settings.
 
-</details>
+| Option | What it does |
+|---|---|
+| `--live` | Download fresh data |
+| `--incremental` | Refresh an existing cache (use with `--live`) |
+| `--skip-tuning` | Skip hyperparameter search |
+| `--no-monte-carlo` | Skip the Monte Carlo runs |
+| `--as-of YYYY-MM-DD --predict-only` | Score a past date with the saved model and write `outputs/predictions/latest_signals.csv` |
 
-<details>
-<summary>Leakage controls and data splits</summary>
-
-The integrity suite verifies these six behaviors; all six passed:
-
-- `test_zero_lookahead_future_mutation_invariance`: changing prices, macro, and delivery observations after a cutoff leaves earlier feature rows unchanged.
-- `test_delivery_archive_parsers_and_features`: checks the NSE CSV and MTO parsers and delivery-ratio values.
-- `test_chronological_embargo_split_separation`: requires chronological, non-overlapping splits with embargo gaps.
-- `test_cash_leg_paisa_reconciliation_and_ranking_allocation`: checks cash accrual, ranking allocation, and capital reconciliation.
-- `test_new_benchmark_alpha_cost_mc_and_empty_cash_metrics`: checks benchmark-relative statistics, costs, Monte Carlo fields, and undefined cash-only metrics.
-- `test_as_of_replay_mode_integrity_3_dates`: checks historical replay consistency across dates.
-
-The actual panel split emitted by the pipeline is:
-
-| Split | Date range | Rows | Trading days |
-|---|---|---:|---:|
-| Train | 2016-03-31 to 2022-12-30 | 86,350 | 1,570 |
-| Validation | 2023-01-09 to 2024-06-28 | 19,800 | 360 |
-| Test | 2024-07-08 to 2026-12-04 | 31,809 | 597 |
-
-**Sources:** test names and behavior from `tests/test_pipeline_integrity.py`; split fields `splits.train`, `splits.validation`, and `splits.test` in `outputs/reports/pipeline_summary.json`.
-
-</details>
-
-<details>
-<summary>Features</summary>
-
-The panel has 44 numeric inputs and 30 dummy inputs, for 74 model features. Four target columns are carried separately and are not included in that feature total.
-
-| Numeric feature group | Count |
-|---|---:|
-| Returns & Lags | 9 |
-| Technical Indicators | 16 |
-| Novel NSE Engineered | 7 |
-| NSE Delivery Microstructure | 5 |
-| Macro & Alternative | 7 |
-| **Numeric total** | **44** |
-| Dummy variables | 30 |
-| **Total model inputs** | **74** |
-
-Groups include backward returns and lags, technical indicators, Nifty-relative and cross-sectional signals, delivery-derived features, cross-market macro data, calendar indicators, and sector dummies. The delivery-derived columns in this run use the documented neutral fallback because the delivery archive had no observations.
-
-**Sources:** `outputs/reports/eda_summary.json` field `feature_counts`; `src/features.py` catalog `NUMERIC_FEATURE_CATALOG`; `outputs/reports/pipeline_summary.json` field `feature_groups`.
-
-</details>
-
-<details>
-<summary>Models</summary>
-
-The primary target is `beats_nifty_5d`. Excess-hit rate below is top-decile precision on that target. The threshold is each model's reported `optimal_threshold`; Brier score and excess-hit rate are from the test split.
-
-| Model | CV AUC | Validation AUC | Test AUC | Threshold | Test excess-hit rate | Test Brier |
-|---|---:|---:|---:|---:|---:|---:|
-| DecisionTree | 0.5025 | 0.4964 | 0.5065 | 0.48 | 51.25% | 0.2514 |
-| RandomForest | 0.5123 | 0.4976 | 0.5109 | 0.48 | 51.47% | 0.2500 |
-| XGBoost | 0.5082 | 0.4886 | 0.5111 | 0.48 | 51.78% | 0.2501 |
-| HistGradientBoosting | 0.5067 | 0.4928 | 0.5061 | 0.50 | 51.60% | 0.2503 |
-| Ensemble_RF_XGB | 0.5102 | 0.4924 | 0.5113 | 0.48 | 51.46% | 0.2500 |
-
-RandomForest is the validation-selected model. The ensemble's slightly higher test AUC is reported for completeness and was not used to select the model. The test AUCs are close to 0.5; the observed classification results provide little evidence of strong predictive discrimination.
-
-![Model feature importance and validation results](outputs/reports/figures/feature_importance_models.png)
-
-**Source:** `outputs/reports/pipeline_summary.json`; fields `modeling.best_model_name`, `modeling.models[].cv_roc_auc`, `validation.roc_auc`, `test.roc_auc`, `optimal_threshold`, `test.precision_at_top10_pct`, and `test.brier_score`.
-
-</details>
-
-<details>
-<summary>Strategies and simulation rules</summary>
-
-All capital-aware simulations start with ₹1,000,000. The configured cash rate is 6.5% annualized; transaction costs are 15 basis points per side; the rebalance and holding cadence is five trading days.
-
-- **Probability Top-K Momentum:** ranks eligible stocks by the model score and allocates up to ten concurrent positions. New entries require at least three names with predicted probability of at least 0.50; otherwise capital stays in the cash leg.
-- **Vol-Filtered Risk-Managed Long:** applies the same entry gate, volatility-aware sizing, a -4% trade-level stop, and halves exposure when India VIX z-score exceeds 1.5.
-- **Market-Neutral Long-Short:** ranks long and short sides with up to eight names on each side, subject to the entry breadth gate.
-- **Rule-Only Nifty 50 Timing:** holds the Nifty proxy when its SMA50 ratio is non-negative; uses half exposure above the VIX stress threshold and otherwise holds the cash leg when below the SMA50.
-
-The saved test predictions contain 597 trading dates. The breadth gate blocked new entries on 4 of 120 rebalance opportunities. Mean open positions in static exact-capital simulations were 9.65 for Top-K, 8.85 for Vol-Filtered, and 9.65 for Market-Neutral.
-
-**Sources:** parameters from `src/config.py` and `outputs/reports/pipeline_summary.json` field `config`; rules from `src/strategies.py`; gate count computed from `outputs/predictions/test_predictions.parquet` using the configured probability floor, minimum breadth, and holding cadence; mean positions from `outputs/simulations/strategy_comparison.csv` field `avg_open_positions`.
-
-</details>
-
-<details>
-<summary>More results: regime, ticker, and vectorized simulations</summary>
-
-Regime returns are cumulative strategy and benchmark returns within each reported test-period regime.
-
-| Strategy | Regime | Days | Strategy return | Nifty return | Excess |
-|---|---|---:|---:|---:|---:|
-| Top-K Momentum | Bull Trend | 290 | +40.17% | +44.37% | -4.21% |
-| Top-K Momentum | Pullback / Sideways | 193 | -21.64% | -17.93% | -3.70% |
-| Top-K Momentum | High-VIX Stress | 113 | -22.33% | -10.81% | -11.52% |
-| Vol-Filtered | Bull Trend | 290 | +30.73% | +44.37% | -13.64% |
-| Vol-Filtered | Pullback / Sideways | 193 | -25.72% | -17.93% | -7.79% |
-| Vol-Filtered | High-VIX Stress | 113 | -9.57% | -10.81% | +1.25% |
-| Market-Neutral L/S | Bull Trend | 290 | +1.73% | +44.37% | -42.64% |
-| Market-Neutral L/S | Pullback / Sideways | 193 | -3.23% | -17.93% | +14.71% |
-| Market-Neutral L/S | High-VIX Stress | 113 | -8.16% | -10.81% | +2.66% |
-| Timing baseline | Bull Trend | 290 | +15.94% | +44.37% | -28.43% |
-| Timing baseline | Pullback / Sideways | 193 | -13.36% | -17.93% | +4.58% |
-| Timing baseline | High-VIX Stress | 113 | +5.09% | -10.81% | +15.91% |
-
-**Source:** `outputs/reports/pipeline_summary.json`; fields `simulation.strategies.*.regime_attribution[].regime`, `trading_days`, `strategy_cum_return_pct`, `benchmark_cum_return_pct`, and `excess_return_pct`.
-
-The following rows show the two largest and two smallest ticker P&L contributions in each ML strategy's attribution output:
-
-| Strategy | Attribution | Ticker | Trades | Win rate | Total P&L |
-|---|---|---|---:|---:|---:|
-| Top-K Momentum | Highest | SHRIRAMFIN.NS | 37 | 54.05% | ₹51,944.71 |
-| Top-K Momentum | Highest | TRENT.NS | 56 | 46.43% | ₹38,237.02 |
-| Top-K Momentum | Lowest | PIIND.NS | 40 | 37.50% | -₹42,853.67 |
-| Top-K Momentum | Lowest | ASIANPAINT.NS | 27 | 33.33% | -₹32,403.23 |
-| Vol-Filtered | Highest | SHRIRAMFIN.NS | 37 | 54.05% | ₹30,752.83 |
-| Vol-Filtered | Highest | TRENT.NS | 56 | 44.64% | ₹28,722.25 |
-| Vol-Filtered | Lowest | ASIANPAINT.NS | 27 | 33.33% | -₹29,897.75 |
-| Vol-Filtered | Lowest | HEROMOTOCO.NS | 18 | 16.67% | -₹26,796.63 |
-| Market-Neutral L/S | Highest | TRENT.NS | 49 | 46.94% | ₹16,518.50 |
-| Market-Neutral L/S | Highest | BPCL.NS | 11 | 81.82% | ₹12,885.14 |
-| Market-Neutral L/S | Lowest | DIVISLAB.NS | 57 | 35.09% | -₹38,287.41 |
-| Market-Neutral L/S | Lowest | AUROPHARMA.NS | 73 | 46.58% | -₹18,703.31 |
-
-**Source:** `outputs/reports/pipeline_summary.json`; fields `simulation.strategies.*.ticker_attribution[].ticker`, `trades`, `win_rate_pct`, and `total_pnl_inr`.
-
-The vectorized table is included separately for direct comparison with the capital-aware results:
-
-| Strategy | Gross CAGR | Cost paid | Net CAGR | Max drawdown | Final equity |
-|---|---:|---:|---:|---:|---:|
-| Probability Top-K Momentum | +8.30% | ₹170,452.79 | +0.50% | -25.06% | ₹1,011,850.22 |
-| Vol-Filtered Risk-Managed Long | +5.71% | ₹167,329.62 | -2.05% | -26.14% | ₹952,138.06 |
-| Market-Neutral Long-Short | -0.27% | ₹160,126.16 | -7.46% | -18.03% | ₹832,561.61 |
-
-**Source:** `outputs/simulations/strategy_comparison.csv`; rows with `simulation_mode=Vectorized` and fields `gross_cagr_pct`, `total_cost_paid_inr`, `cagr_pct`, `max_drawdown_pct`, and `final_equity_inr`.
-
-![Regime attribution](outputs/reports/figures/regime_alpha_attribution.png)
+`--as-of` needs a model saved by an earlier run, because the `models/` folder is not committed.
 
 </details>
 
 <details>
 <summary>Limitations</summary>
 
-- **Survivorship bias:** the current 55-ticker universe does not provide point-in-time historical membership for delisted or removed securities.
-- **Short-selling mechanics:** the market-neutral simulation models short legs at the configured per-side cost. Real multi-day NSE shorts require futures or securities lending and borrowing; margin, lot sizing, and borrow fees are not modeled.
-- **Turnover and transaction costs:** the five-day cadence incurs the costs shown in the cost table. Gross returns do not establish that the net strategy is tradable or profitable.
-- **Static versus walk-forward models:** the single fitted model and periodically refitted models have different results; neither has a positive, significant net alpha in this run.
-- **Stop execution:** the Vol-Filtered stop uses daily OHLC observations. Overnight gaps and real execution below the stop price are not modeled.
-- **Delivery data:** no delivery archive rows were loaded, so delivery coverage start is unavailable and delivery-derived features use the neutral fallback.
-- **Cash return assumption:** idle cash is credited at the configured 6.5% annual rate, so it is not treated as zero-return cash drag. This is a fixed proxy, not a realized T-bill account; the benchmark does not receive a cash allocation.
+<br>
+
+- **Survivorship bias:** the 55-stock universe has no point-in-time membership, so removed or delisted securities are missing.
+- **Short selling:** the market-neutral simulation charges the normal per-side cost on short legs. Real multi-day NSE shorts need futures or securities lending, and margin, lot sizes and borrow fees are not modeled.
+- **Turnover:** the five-day cadence generates the costs shown above. Gross returns do not show that a strategy can be traded profitably.
+- **Static against walk-forward:** a single fitted model and periodically refitted models give different results. Neither has a significant positive net alpha.
+- **Stop-loss execution:** the stop uses daily OHLC data. Overnight gaps and fills below the stop price are not modeled.
+- **Delivery data:** no delivery rows were loaded, so the delivery features are placeholders.
+- **Cash assumption:** idle cash earns a fixed 6.5%, which is a proxy and not a real T-bill account. The Nifty benchmark gets no cash allocation.
+- **One test window:** a single period does not show how the models would behave in other markets.
 
 </details>
 
-### Automation
+<details>
+<summary><b>What changed from v2 to v3.0:</b> results got worse, and the README says so</summary>
 
 The following are templates only; no scheduled workflow is tracked in this repository. The flags below are present in `scripts/run_pipeline.py`. Live scheduling requires network access. A GitHub-hosted runner has no persistent local parquet cache unless one is configured.
 
-Cron example for a persistent checkout:
+| Strategy | v2 README CAGR | v3.0 CAGR (static exact) |
+|---|---:|---:|
+| Probability Top-K Momentum | −0.08% | −6.50% |
+| Vol-Filtered Risk-Managed Long | −0.34% | −5.35% |
+| Market-Neutral Long-Short | +0.03% | −4.17% |
+| Nifty 50 Buy and Hold | +2.36% | +2.36% |
+
+The v2 figures come from Git history (`git show 0de8be2:nifty-pulse/README.md`). v3.0 changed the target from "stock rises" to "stock beats the Nifty 50", added cash interest, new benchmark-relative statistics, walk-forward refits and a timing-rule baseline. The older claims are not carried forward.
+
+</details>
+
+<details>
+<summary><b>Automation:</b> templates for a daily run (no workflow is committed)</summary>
+
+<br>
+
+Live scheduling needs network access. A GitHub-hosted runner has no local data cache unless you configure one.
+
+**Cron** (assumes a persistent checkout and a UTC clock, so 11:30 UTC is 17:00 IST)
 
 ```cron
-30 11 * * 1-5 cd /path/to/repository/nifty-pulse && python scripts/run_pipeline.py --live --incremental >> outputs/reports/cron_run.log 2>&1
+30 11 * * 1-5 cd /path/to/nifty-pulse/nifty-pulse && python scripts/run_pipeline.py --live --incremental >> outputs/reports/cron_run.log 2>&1
 ```
 
-GitHub Actions job step after checkout and dependency installation:
+**GitHub Actions** step, after checkout and dependency installation
 
 ```yaml
 - name: Run live pipeline
   run: cd nifty-pulse && python scripts/run_pipeline.py --live --skip-tuning
 ```
 
-The CLI also supports `--no-monte-carlo`, `--as-of YYYY-MM-DD`, and `--predict-only` (the last requires `--as-of`). `--incremental` is intended for a checkout with an existing local cache.
+</details>
 
-### Web workbench
-
-The companion React and TypeScript workbench is at the repository root, outside this Python project: [frontend entry](../src/App.tsx), with its checked-in report snapshots in [frontend data](../src/data/). The Python project's tracked screenshots are:
+<details>
+<summary><b>Web workbench:</b> React and TypeScript app for exploring the results</summary>
 
 | Theme | Screenshot |
 |---|---|
 | Light | ![Light workbench screenshot](outputs/reports/figures/workbench_light.png) |
 | Dark | ![Dark workbench screenshot](outputs/reports/figures/workbench_dark.png) |
 
-The screenshots are existing workbench assets; the three quantitative charts above were regenerated from this session's pipeline outputs.
+The workbench lives at the repository root, outside the Python project: [`src/App.tsx`](src/App.tsx), with report snapshots in [`src/data/`](src/data/). Run it from the repository root:
 
-### Repository layout
+```bash
+npm install
+npm run dev     # http://localhost:3000
+```
+
+| Light theme | Dark theme |
+|---|---|
+| <img src="nifty-pulse/outputs/reports/figures/workbench_light.png" alt="Workbench, light theme" width="100%" /> | <img src="nifty-pulse/outputs/reports/figures/workbench_dark.png" alt="Workbench, dark theme" width="100%" /> |
+
+Hosted version: [nifty-pulse.netlify.app](https://nifty-pulse.netlify.app/)
+
+</details>
+
+<details>
+<summary><b>Notebooks and repository layout</b></summary>
+
+<br>
+
+| Notebook | Covers |
+|---|---|
+| `01_data_exploration` | Stocks, benchmark and macro data audit |
+| `02_feature_engineering` | Feature panel and targets |
+| `03_modeling` | Splits, tuning, threshold selection |
+| `04_strategy_simulation` | Simulations and regime attribution |
+| `05_end_to_end` | The whole pipeline |
 
 ```text
-nifty-pulse/
-├── CHANGES.md
-├── README.md
-├── requirements.txt
-├── data/
-│   ├── raw/                 # Local market-data cache; not committed
-│   └── processed/           # Generated feature panel; not committed
-├── models/                  # Saved model artifact; not committed
-├── notebooks/
-│   ├── 01_data_exploration.ipynb
-│   ├── 02_feature_engineering.ipynb
-│   ├── 03_modeling.ipynb
-│   ├── 04_strategy_simulation.ipynb
-│   └── 05_end_to_end.ipynb
-├── outputs/
-│   ├── predictions/
-│   ├── reports/
-│   │   └── figures/
-│   └── simulations/
-├── scripts/
-│   └── run_pipeline.py
-├── src/
-│   ├── config.py
-│   ├── data_download.py
-│   ├── features.py
-│   ├── metrics.py
-│   ├── models.py
-│   ├── pipeline.py
-│   └── strategies.py
-└── tests/
-    └── test_pipeline_integrity.py
+.
+├── src/  public/              # React workbench
+└── nifty-pulse/               # Python research pipeline
+    ├── src/                   # config, data_download, features, models,
+    │                          # strategies, metrics, pipeline
+    ├── scripts/run_pipeline.py
+    ├── notebooks/             # 01 to 05
+    ├── tests/test_pipeline_integrity.py
+    ├── outputs/               # predictions, reports, figures, simulations
+    ├── data/                  # local cache, not committed
+    └── models/                # saved model, not committed
 ```
 
 This layout follows the tracked Python project tree. The generated model and parquet data are local artifacts, not tracked source files.
 
-### Author
+<details>
+<summary><b>Where each number comes from</b></summary>
 
-Aditya Patel · [GitHub](https://github.com/wimpyelio) · [Repository](https://github.com/wimpyelio/nifty-pulse)
+<br>
+
+| Section | File | Fields |
+|---|---|---|
+| Results, cost breakdown, simulation rows | `nifty-pulse/outputs/simulations/strategy_comparison.csv` | `cagr_pct`, `gross_cagr_pct`, `total_cost_paid_inr`, `information_ratio`, `sharpe_excess_inr`, `alpha_t_stat`, `alpha_p_value`, `max_drawdown_pct`, `final_equity_inr`, `avg_open_positions` |
+| Monte Carlo | `nifty-pulse/outputs/reports/pipeline_summary.json` | `simulation.strategies.*.monte_carlo` |
+| Models, walk-forward | `nifty-pulse/outputs/reports/pipeline_summary.json` | `modeling.models[]`, `modeling.walk_forward.folds[]` |
+| Regimes, tickers | `nifty-pulse/outputs/reports/pipeline_summary.json` | `regime_attribution[]`, `ticker_attribution[]` |
+| Data, features, delivery | `nifty-pulse/outputs/reports/eda_summary.json` | `total_rows`, `labeled_rows`, `feature_counts`, `delivery_coverage` |
+| Settings | `nifty-pulse/src/config.py` | cash rate, costs, holding period, seed |
+
+</details>
+
+## Author
+
+**Aditya Patel** · [GitHub](https://github.com/wimpyelio) · [LinkedIn](https://www.linkedin.com/in/aditya-patel-75b4553b8/)
+
+Built for the DataTalksClub Stock Markets Analytics Zoomcamp.
