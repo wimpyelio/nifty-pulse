@@ -2,5 +2,5 @@
   "name": "Nifty Pulse",
   "description": "End-to-end predictive trading research system and interactive backtest workbench for NSE Indian equities.",
   "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+  "majorCapabilities": []
 }
