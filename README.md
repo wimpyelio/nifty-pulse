@@ -5,12 +5,14 @@
 **Can machine learning beat the Nifty 50 after costs?**<br>
 A reproducible, leakage-tested answer on 55 NSE stocks. Short answer: not yet, and here is exactly why.
 
+<a href="https://nifty-pulse.netlify.app/"><img src="https://img.shields.io/badge/%E2%96%B6%20OPEN%20THE%20LIVE%20SIMULATION-nifty--pulse.netlify.app-1E3A5F?style=for-the-badge" alt="Open the live simulation" /></a>
+
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-1E3A5F?style=flat-square)
 ![Tests](https://img.shields.io/badge/integrity%20tests-6%20passing-2E7D32?style=flat-square)
 
 55 stocks · 74 model features · 5 candidate models · 4 strategies · 597 out-of-sample trading days
 
-[Results](#results) · [Run it](#run-it) · [Details](#details) · [Python source](nifty-pulse/src/) · [Pipeline outputs](nifty-pulse/outputs/reports/)
+[Live app](https://nifty-pulse.netlify.app/) · [Results](#results) · [Run it](#run-it) · [Details](#details) · [Python source](nifty-pulse/src/) · [Pipeline outputs](nifty-pulse/outputs/reports/)
 
 </div>
 
