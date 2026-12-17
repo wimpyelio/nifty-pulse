@@ -7,7 +7,7 @@ interface ModelsFeaturesViewProps {
 
 const MACRO_PREFIXES = ['us10y', 'vix', 'brent', 'usdinr', 'india_cpi', 'india_gdp'];
 
-export function ModelsFeaturesView({ summary }: ModelsFeaturesViewProps) {
+export function ModelsFeaturesBlock({ summary }: ModelsFeaturesViewProps) {
   const { splits, modeling, eda, feature_groups } = summary;
   const [groupFilter, setGroupFilter] = useState<'ALL' | 'NUMERIC' | 'DUMMIES' | 'TO_PREDICT'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -96,154 +96,153 @@ export function ModelsFeaturesView({ summary }: ModelsFeaturesViewProps) {
   const totalDays = splits.train.trading_days + splits.validation.trading_days + splits.test.trading_days;
 
   return (
-    <div className="space-y-6">
-      <div>
-        <p className="text-xs font-medium text-emerald-400">
-          Zero Look-Ahead Architecture · 4-Fold TimeSeriesSplit Tuning · Validation-Only Threshold Selection
-        </p>
-        <h1 className="text-2xl font-bold text-slate-100 tracking-tight mt-1">
-          Models, Chronological Splits &amp; Feature Engineering
-        </h1>
-      </div>
-
-      {/* Chronological Split & Embargo Timeline */}
-      <section className="bg-[#0D1422] border border-slate-800 rounded-lg p-5">
+    <div className="space-y-8">
+      {/* Chronological Split & Embargo Protocol */}
+      <div className="max-w-[780px] border border-[var(--rule)] bg-[var(--surface)] rounded-md p-5">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
           <div>
-            <h2 className="text-base font-semibold text-slate-100">
+            <h3 className="text-sm font-semibold text-[var(--ink)]">
               Chronological Split &amp; 5-Day Embargo Protocol
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              5-trading-day embargo buffers prevent 5-day forward labels in Train from overlapping Validation, and Validation from overlapping Test.
+            </h3>
+            <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+              5-trading-day embargo buffers isolate forward labels across Train, Validation, and Test boundaries.
             </p>
           </div>
-          <span className="num text-xs text-slate-400">{eda.labeled_rows.toLocaleString()} labeled rows</span>
+          <span className="num text-xs text-[var(--ink-muted)]">{eda.labeled_rows.toLocaleString()} labeled rows</span>
         </div>
 
-        <div className="flex w-full h-3 rounded overflow-hidden bg-[#131C2E] gap-1">
+        <div className="flex w-full h-2.5 rounded-xs overflow-hidden bg-[var(--surface-subtle)] gap-1">
           <div
-            className="bg-slate-500 h-full"
-            style={{ width: `${(splits.train.trading_days / totalDays) * 100}%` }}
+            style={{ width: `${(splits.train.trading_days / totalDays) * 100}%`, backgroundColor: 'var(--ink-muted)' }}
+            className="h-full"
             title="Train Split"
           />
-          <div className="bg-amber-400 h-full w-1.5 shrink-0" title="5-Day Embargo" />
+          <div className="h-full w-1.5 shrink-0 border-x border-dashed border-[var(--rule-strong)]" title="5-Day Embargo" />
           <div
-            className="bg-sky-400 h-full"
-            style={{ width: `${(splits.validation.trading_days / totalDays) * 100}%` }}
+            style={{ width: `${(splits.validation.trading_days / totalDays) * 100}%`, backgroundColor: 'var(--accent)' }}
+            className="h-full"
             title="Validation Split"
           />
-          <div className="bg-amber-400 h-full w-1.5 shrink-0" title="5-Day Embargo" />
+          <div className="h-full w-1.5 shrink-0 border-x border-dashed border-[var(--rule-strong)]" title="5-Day Embargo" />
           <div
-            className="bg-emerald-500 h-full"
-            style={{ width: `${(splits.test.trading_days / totalDays) * 100}%` }}
+            style={{ width: `${(splits.test.trading_days / totalDays) * 100}%`, backgroundColor: 'var(--pos)' }}
+            className="h-full"
             title="Test Split"
           />
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4 pt-4 border-t border-slate-800 text-xs">
+        <dl className="grid grid-cols-1 md:grid-cols-3 gap-4 mt-4 pt-4 border-t border-[var(--rule)] text-xs">
           <div>
-            <div className="font-semibold text-slate-200">1. Train (Fit + 4-Fold TimeSeriesSplit)</div>
-            <div className="num text-slate-300 mt-1">
+            <dt className="font-semibold text-[var(--ink)]">1. Train (4-Fold TimeSeriesSplit)</dt>
+            <dd className="num text-[var(--ink-secondary)] mt-1">
               {splits.train.start} → {splits.train.end}
-            </div>
-            <div className="num text-slate-400 mt-0.5">
-              {splits.train.trading_days.toLocaleString()} trading days · {splits.train.rows.toLocaleString()} rows
-            </div>
+            </dd>
+            <dd className="num text-[var(--ink-muted)] mt-0.5">
+              {splits.train.trading_days.toLocaleString()} days · {splits.train.rows.toLocaleString()} rows
+            </dd>
           </div>
           <div>
-            <div className="font-semibold text-sky-400">2. Validation (Model + τ* Selection)</div>
-            <div className="num text-slate-300 mt-1">
+            <dt className="font-semibold text-[var(--accent)]">2. Validation (Model + τ* Selection)</dt>
+            <dd className="num text-[var(--ink-secondary)] mt-1">
               {splits.validation.start} → {splits.validation.end}
-            </div>
-            <div className="num text-slate-400 mt-0.5">
-              {splits.validation.trading_days.toLocaleString()} trading days · {splits.validation.rows.toLocaleString()} rows
-            </div>
+            </dd>
+            <dd className="num text-[var(--ink-muted)] mt-0.5">
+              {splits.validation.trading_days.toLocaleString()} days · {splits.validation.rows.toLocaleString()} rows
+            </dd>
           </div>
           <div>
-            <div className="font-semibold text-emerald-400">3. Out-of-Sample Test (Frozen Simulation)</div>
-            <div className="num text-slate-300 mt-1">
+            <dt className="font-semibold" style={{ color: 'var(--pos)' }}>3. Out-of-Sample Test (Frozen)</dt>
+            <dd className="num text-[var(--ink-secondary)] mt-1">
               {splits.test.start} → {splits.test.end}
-            </div>
-            <div className="num text-slate-400 mt-0.5">
-              {splits.test.trading_days.toLocaleString()} trading days · {splits.test.rows.toLocaleString()} rows
-            </div>
+            </dd>
+            <dd className="num text-[var(--ink-muted)] mt-0.5">
+              {splits.test.trading_days.toLocaleString()} days · {splits.test.rows.toLocaleString()} rows
+            </dd>
           </div>
-        </div>
-      </section>
+        </dl>
+      </div>
 
       {/* Model Comparison Table */}
-      <section className="bg-[#0D1422] border border-slate-800 rounded-lg overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      <div className="max-w-[1060px] border border-[var(--rule)] bg-[var(--surface)] rounded-md overflow-hidden">
+        <div className="px-4 py-3.5 border-b border-[var(--rule)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold text-slate-100">Model Family Comparison</h2>
-            <p className="text-xs text-slate-400 mt-0.5">
+            <h3 className="text-sm font-semibold text-[var(--ink)]">Model Family Comparison</h3>
+            <p className="text-xs text-[var(--ink-muted)] mt-0.5">
               Best model ({modeling.best_model_name}) selected strictly on Validation ROC-AUC without peeking at Test metrics.
             </p>
           </div>
-          <span className="text-xs font-mono text-slate-400">{modeling.model_artifact_path}</span>
+          <span className="text-xs font-mono text-[var(--ink-muted)]">{modeling.model_artifact_path}</span>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-sm">
+          <table className="w-full text-left border-collapse text-xs sm:text-sm">
             <thead>
-              <tr className="border-b border-slate-800 bg-[#131C2E] text-xs font-medium text-slate-400">
-                <th className="py-3 px-5">Model</th>
-                <th className="py-3 px-4">Family</th>
-                <th className="py-3 px-4 text-right">CV AUC</th>
-                <th className="py-3 px-4 text-right">Val AUC</th>
-                <th className="py-3 px-4 text-right">Test AUC</th>
-                <th className="py-3 px-4 text-right">Val τ*</th>
-                <th className="py-3 px-4 text-right">Test Top-10 Prec</th>
-                <th className="py-3 px-5 text-right">Test Brier</th>
+              <tr className="border-b border-[var(--rule)] bg-[var(--surface-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                <th className="sticky-col bg-[var(--surface-subtle)] py-3 px-4 border-r border-[var(--rule)]">
+                  Model
+                </th>
+                <th className="py-3 px-4 whitespace-nowrap">Family</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">CV AUC</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Val AUC</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Test AUC</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Val τ*</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Top-10 Prec</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Brier</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/80">
+            <tbody className="divide-y divide-[var(--rule)]">
               {modeling.models.map((m) => {
                 const isWinner = m.name === modeling.best_model_name;
                 return (
-                  <tr key={m.name} className={isWinner ? 'bg-emerald-500/8' : 'hover:bg-[#131C2E]/50'}>
-                    <td className="py-3 px-5 font-medium text-slate-100 whitespace-nowrap">
+                  <tr
+                    key={m.name}
+                    style={isWinner ? { backgroundColor: 'var(--accent-tint)' } : undefined}
+                  >
+                    <td
+                      className="sticky-col py-3 px-4 font-medium text-[var(--ink)] whitespace-nowrap border-r border-[var(--rule)]"
+                      style={{ backgroundColor: isWinner ? 'var(--surface-subtle)' : 'var(--surface)' }}
+                    >
                       {m.name}
                       {isWinner && (
-                        <span className="text-xs text-emerald-400 font-medium ml-2">
+                        <span className="text-xs text-[var(--accent)] font-medium ml-2">
                           · Validation Winner
                         </span>
                       )}
                     </td>
-                    <td className="py-3 px-4 text-xs text-slate-400 whitespace-nowrap">{m.family}</td>
-                    <td className="py-3 px-4 text-right num text-slate-300">{m.cv_roc_auc.toFixed(4)}</td>
-                    <td className="py-3 px-4 text-right num font-medium text-sky-400">{m.validation.roc_auc.toFixed(4)}</td>
-                    <td className="py-3 px-4 text-right num font-medium text-emerald-400">{m.test.roc_auc.toFixed(4)}</td>
-                    <td className="py-3 px-4 text-right num text-slate-300">{m.optimal_threshold.toFixed(2)}</td>
-                    <td className="py-3 px-4 text-right num text-slate-100">{m.test.precision_at_top10_pct.toFixed(2)}%</td>
-                    <td className="py-3 px-5 text-right num text-slate-400">{m.test.brier_score.toFixed(4)}</td>
+                    <td className="py-3 px-4 text-xs text-[var(--ink-muted)] whitespace-nowrap">{m.family}</td>
+                    <td className="py-3 px-3 text-right num text-[var(--ink-secondary)]">{m.cv_roc_auc.toFixed(4)}</td>
+                    <td className="py-3 px-3 text-right num font-medium text-[var(--accent)]">{m.validation.roc_auc.toFixed(4)}</td>
+                    <td className="py-3 px-3 text-right num font-medium text-[var(--ink)]">{m.test.roc_auc.toFixed(4)}</td>
+                    <td className="py-3 px-3 text-right num text-[var(--ink-secondary)]">{m.optimal_threshold.toFixed(2)}</td>
+                    <td className="py-3 px-3 text-right num text-[var(--ink)]">{m.test.precision_at_top10_pct.toFixed(2)}%</td>
+                    <td className="py-3 px-4 text-right num text-[var(--ink-muted)]">{m.test.brier_score.toFixed(4)}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
         </div>
-      </section>
+      </div>
 
-      {/* Feature Importance & EDA Distribution Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        <section className="lg:col-span-7 bg-[#0D1422] border border-slate-800 rounded-lg p-5">
-          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-4">
+      {/* Top 12 Feature Importances + Target Distribution Spec */}
+      <div className="max-w-[1060px] grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        <div className="lg:col-span-7 border border-[var(--rule)] bg-[var(--surface)] rounded-md p-5">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 pb-3 mb-4 border-b border-[var(--rule)]">
             <div>
-              <h2 className="text-base font-semibold text-slate-100">
+              <h3 className="text-sm font-semibold text-[var(--ink)]">
                 Top 12 Feature Importances ({modeling.best_model_name})
-              </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Cross-asset macro regimes (amber) and NSE technical / F&amp;O expiry signals (emerald).
+              </h3>
+              <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+                Cross-asset macro regimes (accent) vs NSE technical &amp; F&amp;O features.
               </p>
             </div>
-            <div className="flex items-center gap-3 text-[11px] text-slate-400 shrink-0">
+            <div className="flex items-center gap-3 text-[11px] text-[var(--ink-muted)] shrink-0">
               <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block w-2.5 h-2 rounded-xs bg-amber-400" />
+                <span className="inline-block w-2.5 h-2 rounded-xs bg-[var(--accent)]" />
                 Macro
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="inline-block w-2.5 h-2 rounded-xs bg-emerald-500" />
+                <span className="inline-block w-2.5 h-2 rounded-xs bg-[var(--ink-muted)]" />
                 NSE / Tech
               </span>
             </div>
@@ -254,90 +253,95 @@ export function ModelsFeaturesView({ summary }: ModelsFeaturesViewProps) {
               const isMacro = MACRO_PREFIXES.some((p) => item.feature.toLowerCase().startsWith(p));
               return (
                 <div key={item.feature} className="grid grid-cols-12 items-center gap-3 text-xs">
-                  <div className="col-span-5 font-mono text-slate-200 truncate" title={item.feature}>
+                  <div className="col-span-5 font-mono text-[var(--ink)] truncate" title={item.feature}>
                     {item.feature}
                   </div>
-                  <div className="col-span-5 bg-[#131C2E] h-2.5 rounded-xs overflow-hidden">
+                  <div className="col-span-5 bg-[var(--surface-subtle)] h-2 rounded-xs overflow-hidden">
                     <div
-                      className={`${isMacro ? 'bg-amber-400' : 'bg-emerald-500'} h-full`}
-                      style={{ width: `${(item.importance / maxImp) * 100}%` }}
+                      style={{
+                        width: `${(item.importance / maxImp) * 100}%`,
+                        backgroundColor: isMacro ? 'var(--accent)' : 'var(--ink-muted)',
+                      }}
+                      className="h-full"
                     />
                   </div>
-                  <div className="col-span-2 text-right num font-medium text-slate-300">
+                  <div className="col-span-2 text-right num font-medium text-[var(--ink-secondary)]">
                     {(item.importance * 100).toFixed(2)}%
                   </div>
                 </div>
               );
             })}
           </div>
-        </section>
+        </div>
 
-        <section className="lg:col-span-5 bg-[#0D1422] border border-slate-800 rounded-lg p-5 flex flex-col justify-between">
+        <div className="lg:col-span-5 border border-[var(--rule)] bg-[var(--surface)] rounded-md p-5 flex flex-col justify-between">
           <div>
-            <h2 className="text-base font-semibold text-slate-100">Target Distribution EDA</h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              5-trading-day forward return statistics across {eda.labeled_rows.toLocaleString()} NSE observations.
+            <h3 className="text-sm font-semibold text-[var(--ink)]">Target Distribution EDA</h3>
+            <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+              5-trading-day forward return statistics across {eda.labeled_rows.toLocaleString()} observations.
             </p>
-            <dl className="mt-4 divide-y divide-slate-800/80 text-sm">
+            <dl className="mt-4 divide-y divide-dashed divide-[var(--rule)] text-xs sm:text-sm">
               <div className="py-2.5 flex justify-between">
-                <dt className="text-slate-400">Positive 5-Day Class Balance</dt>
-                <dd className="num font-medium text-emerald-400">{eda.target_distribution.positive_growth_5d_pct}%</dd>
+                <dt className="text-[var(--ink-muted)]">Positive 5-Day Balance</dt>
+                <dd className="num font-semibold" style={{ color: 'var(--pos)' }}>
+                  {eda.target_distribution.positive_growth_5d_pct}%
+                </dd>
               </div>
               <div className="py-2.5 flex justify-between">
-                <dt className="text-slate-400">Beats Nifty 50 Rate</dt>
-                <dd className="num font-medium text-slate-100">{eda.target_distribution.beats_nifty_5d_pct}%</dd>
+                <dt className="text-[var(--ink-muted)]">Beats Nifty 50 Rate</dt>
+                <dd className="num font-medium text-[var(--ink)]">{eda.target_distribution.beats_nifty_5d_pct}%</dd>
               </div>
               <div className="py-2.5 flex justify-between">
-                <dt className="text-slate-400">Mean 5-Day Return</dt>
-                <dd className="num font-medium text-slate-100">+{eda.target_distribution.target_ret_5d_mean_pct}%</dd>
+                <dt className="text-[var(--ink-muted)]">Mean 5-Day Return</dt>
+                <dd className="num font-medium text-[var(--ink)]">+{eda.target_distribution.target_ret_5d_mean_pct}%</dd>
               </div>
               <div className="py-2.5 flex justify-between">
-                <dt className="text-slate-400">Median 5-Day Return</dt>
-                <dd className="num font-medium text-slate-100">+{eda.target_distribution.target_ret_5d_median_pct}%</dd>
+                <dt className="text-[var(--ink-muted)]">Median 5-Day Return</dt>
+                <dd className="num font-medium text-[var(--ink)]">+{eda.target_distribution.target_ret_5d_median_pct}%</dd>
               </div>
               <div className="py-2.5 flex justify-between">
-                <dt className="text-slate-400">5-Day Std Deviation</dt>
-                <dd className="num font-medium text-slate-100">{eda.target_distribution.target_ret_5d_std_pct}%</dd>
+                <dt className="text-[var(--ink-muted)]">5-Day Std Deviation</dt>
+                <dd className="num font-medium text-[var(--ink)]">{eda.target_distribution.target_ret_5d_std_pct}%</dd>
               </div>
               <div className="py-2.5 flex justify-between">
-                <dt className="text-slate-400">5th / 95th Percentile Tail</dt>
-                <dd className="num font-medium text-slate-100">
+                <dt className="text-[var(--ink-muted)]">5th / 95th Percentile</dt>
+                <dd className="num font-medium text-[var(--ink)]">
                   {eda.target_distribution.target_ret_5d_p05_pct}% / +{eda.target_distribution.target_ret_5d_p95_pct}%
                 </dd>
               </div>
             </dl>
           </div>
-          <p className="text-xs text-slate-400 pt-3 border-t border-slate-800 mt-4">
-            Zero missing values in model matrix after warmup drop; verified by future-mutation invariance unit test.
+          <p className="text-xs text-[var(--ink-muted)] pt-3 border-t border-[var(--rule)] mt-4">
+            0.0% missing values in model matrix after warmup drop; verified by future-mutation invariance test.
           </p>
-        </section>
+        </div>
       </div>
 
-      {/* Searchable 72-Column Feature Catalog */}
-      <section className="bg-[#0D1422] border border-slate-800 rounded-lg overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-800 flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+      {/* Searchable 72-Column Feature Dictionary */}
+      <div className="max-w-[1060px] border border-[var(--rule)] bg-[var(--surface)] rounded-md overflow-hidden">
+        <div className="px-4 py-3.5 border-b border-[var(--rule)] flex flex-col md:flex-row md:items-center md:justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-100">
-              Unified Feature Dictionary ({catalogRows.length} shown)
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Explicitly separated into <span className="font-mono text-slate-300">NUMERIC</span> ({feature_groups.NUMERIC.length}),{' '}
-              <span className="font-mono text-slate-300">DUMMIES</span> ({feature_groups.DUMMIES.length}), and{' '}
-              <span className="font-mono text-slate-300">TO_PREDICT</span> ({feature_groups.TO_PREDICT.length}).
+            <h3 className="text-sm font-semibold text-[var(--ink)]">
+              Unified Feature Dictionary ({catalogRows.length} columns shown)
+            </h3>
+            <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+              Partitioned into <span className="font-mono">NUMERIC</span> ({feature_groups.NUMERIC.length}),{' '}
+              <span className="font-mono">DUMMIES</span> ({feature_groups.DUMMIES.length}), and{' '}
+              <span className="font-mono">TO_PREDICT</span> ({feature_groups.TO_PREDICT.length}).
             </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="inline-flex items-center p-1 bg-[#131C2E] border border-slate-800 rounded-md" role="group" aria-label="Feature group filter">
+            <div className="inline-flex items-center p-0.5 bg-[var(--surface-subtle)] border border-[var(--rule)] rounded-sm" role="group" aria-label="Feature group filter">
               {(['ALL', 'NUMERIC', 'DUMMIES', 'TO_PREDICT'] as const).map((tab) => (
                 <button
                   key={tab}
                   type="button"
                   onClick={() => setGroupFilter(tab)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`px-2.5 py-1 text-xs font-medium rounded-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     groupFilter === tab
-                      ? 'bg-[#1E293B] text-slate-100'
-                      : 'text-slate-400 hover:text-slate-200'
+                      ? 'bg-[var(--surface)] text-[var(--ink)] border border-[var(--rule-strong)]'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink)] border border-transparent'
                   }`}
                 >
                   {tab}
@@ -351,45 +355,47 @@ export function ModelsFeaturesView({ summary }: ModelsFeaturesViewProps) {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Filter features..."
-              className="w-44 rounded-md border border-slate-700 bg-[#131C2E] px-3 py-1.5 text-xs text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+              className="w-44 rounded-sm border border-[var(--rule-strong)] bg-[var(--surface)] px-3 py-1.5 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
             />
           </div>
         </div>
 
         <div className="overflow-x-auto max-h-96 overflow-y-auto">
-          <table className="w-full text-left border-collapse text-sm">
-            <thead className="sticky top-0 bg-[#131C2E] border-b border-slate-800 text-xs font-medium text-slate-400">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead className="sticky top-0 z-10 bg-[var(--surface-subtle)] border-b border-[var(--rule)] text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
               <tr>
-                <th className="py-2.5 px-5">Feature Column</th>
-                <th className="py-2.5 px-4">Group</th>
-                <th className="py-2.5 px-4">Category</th>
+                <th className="sticky-col bg-[var(--surface-subtle)] py-2.5 px-4 border-r border-[var(--rule)]">
+                  Feature Column
+                </th>
+                <th className="py-2.5 px-4 whitespace-nowrap">Group</th>
+                <th className="py-2.5 px-4 whitespace-nowrap">Category</th>
                 <th className="py-2.5 px-4">Description</th>
-                <th className="py-2.5 px-5 text-right">5d Ret Corr</th>
+                <th className="py-2.5 px-4 text-right whitespace-nowrap">5d Ret Corr</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/80">
+            <tbody className="divide-y divide-[var(--rule)]">
               {catalogRows.length === 0 ? (
                 <tr>
-                  <td colSpan={5} className="py-8 text-center text-xs text-slate-400">
+                  <td colSpan={5} className="py-8 text-center text-xs text-[var(--ink-muted)]">
                     No features match &ldquo;{searchQuery}&rdquo;.
                   </td>
                 </tr>
               ) : (
                 catalogRows.map((row) => (
-                  <tr key={row.name} className="hover:bg-[#131C2E]/50">
-                    <td className="py-2.5 px-5 font-mono text-xs font-medium text-slate-100 whitespace-nowrap">
+                  <tr key={row.name}>
+                    <td className="sticky-col bg-[var(--surface)] py-2.5 px-4 font-mono font-medium text-[var(--ink)] whitespace-nowrap border-r border-[var(--rule)]">
                       {row.name}
                     </td>
-                    <td className="py-2.5 px-4 font-mono text-xs text-slate-400 whitespace-nowrap">
+                    <td className="py-2.5 px-4 font-mono text-[var(--ink-muted)] whitespace-nowrap">
                       {row.bucket}
                     </td>
-                    <td className="py-2.5 px-4 text-xs text-slate-300 whitespace-nowrap">
+                    <td className="py-2.5 px-4 text-[var(--ink-secondary)] whitespace-nowrap">
                       {row.category}
                     </td>
-                    <td className="py-2.5 px-4 text-xs text-slate-400 min-w-[260px]">
+                    <td className="py-2.5 px-4 text-[var(--ink-muted)] min-w-[260px]">
                       {row.description}
                     </td>
-                    <td className="py-2.5 px-5 text-right num text-xs text-slate-300 whitespace-nowrap">
+                    <td className="py-2.5 px-4 text-right num text-[var(--ink-secondary)] whitespace-nowrap">
                       {row.corrRet === null ? '—' : `${row.corrRet >= 0 ? '+' : ''}${row.corrRet.toFixed(4)}`}
                     </td>
                   </tr>
@@ -398,7 +404,7 @@ export function ModelsFeaturesView({ summary }: ModelsFeaturesViewProps) {
             </tbody>
           </table>
         </div>
-      </section>
+      </div>
     </div>
   );
 }

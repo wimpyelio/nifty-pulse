@@ -1,29 +1,172 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* Self-hosted editorial typography (zero external font requests) */
+@font-face {
+  font-family: "Fraunces";
+  src: url("/fonts/fraunces-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Fraunces";
+  src: url("/fonts/fraunces-700.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Fraunces Fallback";
+  src: local("Georgia"), local("Times New Roman");
+  size-adjust: 103%;
+  ascent-override: 96%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "DM Sans";
+  src: url("/fonts/dm-sans-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "DM Sans";
+  src: url("/fonts/dm-sans-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "DM Sans";
+  src: url("/fonts/dm-sans-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "DM Sans Fallback";
+  src: local("Helvetica Neue"), local("Arial");
+  size-adjust: 99%;
+  ascent-override: 95%;
+  descent-override: 24%;
+  line-gap-override: 0%;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains-mono-400.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains-mono-500.woff2") format("woff2");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("/fonts/jetbrains-mono-600.woff2") format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
 
 @theme {
-  --font-display: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
-  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-display: "Fraunces", "Fraunces Fallback", Georgia, serif;
+  --font-sans: "DM Sans", "DM Sans Fallback", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+:root {
+  --bg: #FAF9F6;
+  --surface: #FFFFFF;
+  --surface-subtle: #F3F1EB;
+  --ink: #171717;
+  --ink-secondary: #3B3A36;
+  --ink-muted: #57534E;
+  --rule: #E2DFD7;
+  --rule-strong: #B8B2A5;
+  --accent: #1E3A5F;
+  --accent-ink: #FAF9F6;
+  --accent-tint: rgba(30, 58, 95, 0.08);
+  --pos: #14532D;
+  --neg: #881337;
+  --pos-heat-1: rgba(20, 83, 45, 0.07);
+  --pos-heat-2: rgba(20, 83, 45, 0.14);
+  --pos-heat-3: rgba(20, 83, 45, 0.23);
+  --neg-heat-1: rgba(136, 19, 55, 0.07);
+  --neg-heat-2: rgba(136, 19, 55, 0.14);
+  --neg-heat-3: rgba(136, 19, 55, 0.22);
+  --chart-bench: #6B7280;
+  --chart-ls: #1E3A5F;
+  --chart-topk: #15803D;
+  --chart-vol: #B45309;
+  color-scheme: light;
+}
+
+.dark {
+  --bg: #0D0F12;
+  --surface: #13161B;
+  --surface-subtle: #1A1E25;
+  --ink: #EAEAE6;
+  --ink-secondary: #C5C7CC;
+  --ink-muted: #989BA3;
+  --rule: #252A33;
+  --rule-strong: #3B4250;
+  --accent: #7BA6D9;
+  --accent-ink: #0D0F12;
+  --accent-tint: rgba(123, 166, 217, 0.14);
+  --pos: #4ADE80;
+  --neg: #FB7185;
+  --pos-heat-1: rgba(74, 222, 128, 0.08);
+  --pos-heat-2: rgba(74, 222, 128, 0.16);
+  --pos-heat-3: rgba(74, 222, 128, 0.25);
+  --neg-heat-1: rgba(251, 113, 133, 0.08);
+  --neg-heat-2: rgba(251, 113, 133, 0.16);
+  --neg-heat-3: rgba(251, 113, 133, 0.25);
+  --chart-bench: #94A3B8;
+  --chart-ls: #7BA6D9;
+  --chart-topk: #4ADE80;
+  --chart-vol: #EAB308;
+  color-scheme: dark;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
-    background-color: #070b14;
-    color: #f1f5f9;
-    color-scheme: dark;
+    background-color: var(--bg);
+    color: var(--ink);
+    scroll-behavior: smooth;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
 
   body {
-    background-color: #070b14;
-    color: #f1f5f9;
-    letter-spacing: 0.005em;
+    background-color: var(--bg);
+    color: var(--ink);
+    line-height: 1.65;
+  }
+
+  .dark body {
+    letter-spacing: 0.008em;
   }
 
   h1, h2, h3, h4 {
     font-family: var(--font-display);
+    color: var(--ink);
     text-wrap: balance;
   }
 
@@ -32,21 +175,24 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* Custom subtle dark scrollbars for code/tables */
+  /* Subtle editorial scrollbars synced to theme tokens */
   ::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
   ::-webkit-scrollbar-track {
-    background: #070b14;
+    background: var(--bg);
   }
   ::-webkit-scrollbar-thumb {
-    background: #1e293b;
+    background: var(--rule-strong);
     border-radius: 4px;
   }
-  ::-webkit-scrollbar-thumb:hover {
-    background: #334155;
-  }
+}
+
+.sticky-col {
+  position: sticky;
+  left: 0;
+  z-index: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -1,191 +1,177 @@
-import { useState } from 'react';
-import {
-  Activity,
-  BarChart3,
-  Layers,
-  Menu,
-  ShieldAlert,
-  SlidersHorizontal,
-  X,
-} from 'lucide-react';
+import { useCallback, useEffect, useState } from 'react';
 import pipelineSummaryRaw from './data/pipelineSummary.json';
 import simulatorPeriodsRaw from './data/simulatorPeriods.json';
 import type { PipelineSummary, SimulatorPayload } from './types/nifty';
 import type { DateRangeOption } from './utils/dateRange';
-import { OverviewView } from './components/OverviewView';
-import { SimulatorView } from './components/SimulatorView';
-import { ModelsFeaturesView } from './components/ModelsFeaturesView';
-import { RegimeTickersView } from './components/RegimeTickersView';
+import { EDITORIAL_SECTIONS, computeActiveSectionId } from './utils/editorialNavigation';
+import { EditorialHeader, StickyToc, type ThemeMode } from './components/EditorialNav';
+import {
+  EditorialLead,
+  ResultsSection,
+  StrategyComparisonSection,
+} from './components/OverviewView';
+import { PipelineDiagram } from './components/PipelineDiagram';
 import { RiskMatrixView } from './components/RiskMatrixView';
+import { SimulatorView } from './components/SimulatorView';
+import { SpecSheetSection } from './components/SpecSheetSection';
+import { ModelsFeaturesBlock } from './components/ModelsFeaturesView';
+import { RegimeTickersBlock } from './components/RegimeTickersView';
 import { AuthorContactSection } from './components/AuthorContactSection';
 
 const pipelineSummary = pipelineSummaryRaw as unknown as PipelineSummary;
 const simulatorPayload = simulatorPeriodsRaw as unknown as SimulatorPayload;
 
-type NavTab = 'overview' | 'simulator' | 'risk' | 'models' | 'regimes';
-
-const NAV_ITEMS: Array<{ id: NavTab; label: string; breadcrumb: string; icon: typeof Activity }> = [
-  { id: 'overview', label: 'Overview & Backtest', breadcrumb: 'Overview', icon: BarChart3 },
-  { id: 'simulator', label: 'Strategy Simulator', breadcrumb: 'Simulator', icon: SlidersHorizontal },
-  { id: 'risk', label: 'Risk Matrix', breadcrumb: 'Risk Matrix', icon: ShieldAlert },
-  { id: 'models', label: 'Models & Features', breadcrumb: 'Models & Features', icon: Layers },
-  { id: 'regimes', label: 'Regime & Tickers', breadcrumb: 'Attribution', icon: Activity },
-];
+function readInitialTheme(): ThemeMode {
+  if (typeof document !== 'undefined') {
+    return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+  }
+  return 'light';
+}
 
 export default function App() {
-  const [activeTab, setActiveTab] = useState<NavTab>('overview');
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [dateRange, setDateRange] = useState<DateRangeOption>('1y');
+  const [activeSectionId, setActiveSectionId] = useState<string>(EDITORIAL_SECTIONS[0].id);
+  const [theme, setTheme] = useState<ThemeMode>(readInitialTheme);
 
-  const activeNav = NAV_ITEMS.find((n) => n.id === activeTab) ?? NAV_ITEMS[0];
+  const toggleTheme = useCallback(() => {
+    setTheme((prev) => {
+      const next: ThemeMode = prev === 'dark' ? 'light' : 'dark';
+      document.documentElement.classList.toggle('dark', next === 'dark');
+      try {
+        localStorage.setItem('nifty-pulse-theme', next);
+      } catch {
+        // Ignore storage errors in sandboxed iframes
+      }
+      return next;
+    });
+  }, []);
 
-  const selectTab = (tab: NavTab) => {
-    setActiveTab(tab);
-    setMobileMenuOpen(false);
-    window.scrollTo({ top: 0 });
-  };
+  const jumpToSection = useCallback((sectionId: string) => {
+    setActiveSectionId(sectionId);
+    const el = document.getElementById(sectionId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, []);
+
+  // Scroll-spy tracking active numbered section in sticky left TOC
+  useEffect(() => {
+    let rafId = 0;
+    const updateActive = () => {
+      const offsets = EDITORIAL_SECTIONS.map((s) => {
+        const el = document.getElementById(s.id);
+        return {
+          id: s.id,
+          top: el ? el.getBoundingClientRect().top + window.scrollY : Infinity,
+        };
+      });
+      setActiveSectionId(computeActiveSectionId(offsets, window.scrollY, 140));
+    };
+
+    const onScroll = () => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(updateActive);
+    };
+
+    updateActive();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(rafId);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, []);
 
   return (
-    <div className="min-h-screen bg-[#070B14] text-slate-100 flex overflow-x-clip">
-      {/* Desktop Sidebar (256px elevated obsidian surface) */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:shrink-0 bg-[#0D1422] border-r border-slate-800 sticky top-0 h-screen">
-        <div className="h-14 px-5 flex items-center border-b border-slate-800">
-          <span className="font-display text-base font-bold tracking-tight text-slate-100 whitespace-nowrap">
-            Nifty Pulse
-          </span>
-        </div>
+    <div className="min-h-screen bg-[var(--bg)] text-[var(--ink)] flex flex-col">
+      <EditorialHeader
+        theme={theme}
+        onToggleTheme={toggleTheme}
+        onJumpTo={jumpToSection}
+      />
 
-        <nav className="flex-1 p-3 space-y-1" aria-label="Primary sections">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => selectTab(item.id)}
-                className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-md text-sm transition-colors text-left whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 ${
-                  isActive
-                    ? 'bg-emerald-500/12 text-emerald-300 font-semibold'
-                    : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-100 font-medium'
+      <div className="flex-1 max-w-[1320px] w-full mx-auto px-4 sm:px-6 lg:px-8 xl:grid xl:grid-cols-[200px_minmax(0,1fr)] xl:gap-10">
+        <StickyToc activeId={activeSectionId} onJumpTo={jumpToSection} />
+
+        <main className="min-w-0">
+          {/* Document Lead + Spec Sheet */}
+          <EditorialLead summary={pipelineSummary} onJumpTo={jumpToSection} />
+
+          {/* Compact section jump index on tablet/mobile viewports (< xl) */}
+          <nav
+            aria-label="Section index"
+            className="xl:hidden mb-6 pb-3 border-b border-dashed border-[var(--rule)] flex items-center gap-3 overflow-x-auto text-xs"
+          >
+            {EDITORIAL_SECTIONS.map((sec) => (
+              <a
+                key={sec.id}
+                href={`#${sec.id}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  jumpToSection(sec.id);
+                }}
+                className={`whitespace-nowrap shrink-0 py-1 px-2 rounded-xs transition-colors ${
+                  activeSectionId === sec.id
+                    ? 'font-semibold text-[var(--accent)] bg-[var(--accent-tint)]'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                 }`}
               >
-                <Icon
-                  className={`w-4 h-4 shrink-0 ${isActive ? 'text-emerald-400' : 'text-slate-500'}`}
-                  aria-hidden="true"
-                />
-                <span>{item.label}</span>
-              </button>
-            );
-          })}
-        </nav>
+                <span className="num mr-1">{sec.number}</span>
+                {sec.shortLabel}
+              </a>
+            ))}
+          </nav>
 
-        <div className="p-4 border-t border-slate-800 text-xs text-slate-400 space-y-1">
-          <div className="font-medium text-slate-200">NSE Pipeline Run</div>
-          <div className="num text-slate-400">{pipelineSummary.splits.test.start} → {pipelineSummary.splits.test.end}</div>
-          <div className="num text-slate-400">Seed {pipelineSummary.random_seed} · {pipelineSummary.config.universe_size} Tickers</div>
-        </div>
-      </aside>
-
-      {/* Mobile Slide-Over Navigation Drawer */}
-      {mobileMenuOpen && (
-        <div className="fixed inset-0 z-40 lg:hidden flex">
-          <div
-            className="fixed inset-0 bg-black/70"
-            onClick={() => setMobileMenuOpen(false)}
-            aria-hidden="true"
+          {/* 01 — Results (Date-range filter + Trajectory + Sector Exposure + Empirical Notes) */}
+          <ResultsSection
+            summary={pipelineSummary}
+            simulatorPayload={simulatorPayload}
+            dateRange={dateRange}
+            onDateRangeChange={setDateRange}
           />
-          <aside className="relative z-50 w-64 max-w-[80vw] bg-[#0D1422] h-full flex flex-col border-r border-slate-800">
-            <div className="h-14 px-4 flex items-center justify-between border-b border-slate-800">
-              <span className="font-display text-base font-bold text-slate-100">Nifty Pulse</span>
-              <button
-                type="button"
-                onClick={() => setMobileMenuOpen(false)}
-                aria-label="Close navigation menu"
-                className="p-2 text-slate-400 hover:text-slate-100 rounded-md"
-              >
-                <X className="w-5 h-5" aria-hidden="true" />
-              </button>
-            </div>
-            <nav className="flex-1 p-3 space-y-1" aria-label="Mobile sections">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const isActive = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => selectTab(item.id)}
-                    className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-md text-sm text-left ${
-                      isActive
-                        ? 'bg-emerald-500/12 text-emerald-300 font-semibold'
-                        : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-100 font-medium'
-                    }`}
-                  >
-                    <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>{item.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
-          </aside>
-        </div>
-      )}
 
-      {/* Main Content Shell */}
-      <div className="flex-1 min-w-0 flex flex-col">
-        {/* Minimal 1-row SaaS Top Bar: Breadcrumb left, OOS window right */}
-        <header className="h-14 bg-[#0D1422]/95 backdrop-blur-xs border-b border-slate-800 px-4 sm:px-6 flex items-center justify-between gap-4 sticky top-0 z-20">
-          <div className="flex items-center gap-3 min-w-0">
-            <button
-              type="button"
-              onClick={() => setMobileMenuOpen(true)}
-              aria-label="Open navigation menu"
-              className="lg:hidden p-2 -ml-2 text-slate-400 hover:text-slate-100 rounded-md"
-            >
-              <Menu className="w-5 h-5" aria-hidden="true" />
-            </button>
-            <div className="flex items-center gap-2 text-sm min-w-0">
-              <span className="text-slate-400 hidden sm:inline whitespace-nowrap">Nifty Pulse</span>
-              <span className="text-slate-600 hidden sm:inline" aria-hidden="true">/</span>
-              <span className="font-medium text-slate-100 truncate">{activeNav.breadcrumb}</span>
-            </div>
-          </div>
+          {/* 02 — Pipeline Architecture (Interactive Stepped Diagram) */}
+          <SpecSheetSection
+            id="pipeline"
+            number="02"
+            title="Pipeline Architecture"
+            description="Step through each modular Python stage from raw market download to out-of-sample risk metrics. Click any module or press Left/Right arrow keys."
+          >
+            <PipelineDiagram summary={pipelineSummary} />
+          </SpecSheetSection>
 
-          <div className="text-xs text-slate-400 num whitespace-nowrap shrink-0">
-            NSE {pipelineSummary.config.universe_size} Tickers · OOS {pipelineSummary.splits.test.start} → {pipelineSummary.splits.test.end}
-          </div>
-        </header>
+          {/* 03 — Strategy Comparison */}
+          <StrategyComparisonSection summary={pipelineSummary} />
 
-        <main className="flex-1 w-full max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 py-6">
-          {activeTab === 'overview' && (
-            <OverviewView
-              summary={pipelineSummary}
-              dateRange={dateRange}
-              onDateRangeChange={setDateRange}
-              onNavigate={(tab) => selectTab(tab)}
-            />
-          )}
-          {activeTab === 'simulator' && (
-            <SimulatorView
-              payload={simulatorPayload}
-              defaultThreshold={pipelineSummary.modeling.best_threshold}
-              dateRange={dateRange}
-              onDateRangeChange={setDateRange}
-            />
-          )}
-          {activeTab === 'risk' && (
-            <RiskMatrixView
-              summary={pipelineSummary}
-              dateRange={dateRange}
-              onDateRangeChange={setDateRange}
-            />
-          )}
-          {activeTab === 'models' && <ModelsFeaturesView summary={pipelineSummary} />}
-          {activeTab === 'regimes' && <RegimeTickersView summary={pipelineSummary} />}
+          {/* 04 — Risk Matrix & Correlations + 05 — Monthly Returns Calendar */}
+          <RiskMatrixView
+            summary={pipelineSummary}
+            dateRange={dateRange}
+            onDateRangeChange={setDateRange}
+          />
+
+          {/* 06 — Strategy Simulator & Cost Sensitivity */}
+          <SimulatorView
+            payload={simulatorPayload}
+            defaultThreshold={pipelineSummary.modeling.best_threshold}
+            dateRange={dateRange}
+            onDateRangeChange={setDateRange}
+          />
+
+          {/* 07 — Models, Features & Regimes */}
+          <SpecSheetSection
+            id="attribution"
+            number="07"
+            title="Models, Features & Regimes"
+            description="Chronological embargo protocol, tuned classifier comparison, 68-feature importance dictionary, and NSE market regime / ticker attribution."
+          >
+            <ModelsFeaturesBlock summary={pipelineSummary} />
+            <RegimeTickersBlock summary={pipelineSummary} />
+          </SpecSheetSection>
+
+          <AuthorContactSection />
         </main>
-
-        <AuthorContactSection />
       </div>
     </div>
   );

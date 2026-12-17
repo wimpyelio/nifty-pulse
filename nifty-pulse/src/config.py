@@ -22,6 +22,7 @@ RAW_EQUITIES_PATH: Path = RAW_DATA_DIR / "nse_equities_ohlcv.parquet"
 RAW_BENCHMARK_PATH: Path = RAW_DATA_DIR / "nifty50_benchmark.parquet"
 RAW_MACRO_PATH: Path = RAW_DATA_DIR / "macro_cross_assets.parquet"
 RAW_WORLDBANK_PATH: Path = RAW_DATA_DIR / "worldbank_india_macro.parquet"
+RAW_DELIVERY_PATH: Path = RAW_DATA_DIR / "nse_delivery.parquet"
 UNIFIED_DATASET_PATH: Path = PROCESSED_DATA_DIR / "unified_nse_features.parquet"
 
 # ---------------------------------------------------------------------------
@@ -107,6 +108,7 @@ UNIVERSE_SECTOR_MAP: dict[str, str] = {
     **LIQUID_MIDCAP_SECTOR_MAP,
 }
 NSE_TICKERS: list[str] = sorted(UNIVERSE_SECTOR_MAP.keys())
+ALL_SECTORS: list[str] = sorted(set(UNIVERSE_SECTOR_MAP.values()))
 
 # Benchmark & Cross-Asset Macro Tickers (free Yahoo Finance symbols)
 BENCHMARK_TICKER: str = "^NSEI"  # Nifty 50 Index
@@ -146,11 +148,20 @@ MIN_HISTORY_DAYS: int = 500
 INCREMENTAL_OVERLAP_DAYS: int = 10
 
 # ---------------------------------------------------------------------------
-# Modeling & Probability Threshold Rules
+# Modeling, Ranking & Walk-Forward Rules
 # ---------------------------------------------------------------------------
 # Threshold search grid evaluated strictly on the Validation split.
-THRESHOLD_GRID: list[float] = [0.50, 0.52, 0.54, 0.56, 0.58, 0.60, 0.62, 0.65]
+THRESHOLD_GRID: list[float] = [0.48, 0.50, 0.52, 0.54, 0.56, 0.58, 0.60]
 TIME_SERIES_CV_SPLITS: int = 4
+
+# Walk-forward retraining settings (semi-annual refit on strictly < refit_date data)
+WALK_FORWARD_REFIT_MONTHS: int = 6
+WALK_FORWARD_VAL_TRADING_DAYS: int = 252  # ~12 months trailing validation window
+
+# Ranking kill-switch defaults: pick Top-K ranked stocks when at least MIN_BREADTH
+# candidates clear PROB_FLOOR; otherwise hold 6.5% T-bill cash.
+KILL_SWITCH_PROB_FLOOR: float = 0.50
+KILL_SWITCH_MIN_BREADTH: int = 3
 
 # ---------------------------------------------------------------------------
 # Strategy & Capital Simulation Constants
@@ -175,9 +186,12 @@ VIX_STRESS_SCALE: float = 0.5
 LONG_SHORT_TOP_K: int = 8
 LONG_SHORT_BOTTOM_K: int = 8
 
-# Risk metrics convention
+# Risk metrics & T-bill idle cash convention
 TRADING_DAYS_PER_YEAR: int = 252
 INDIA_RISK_FREE_RATE: float = 0.065  # 6.5% India 91-day T-bill benchmark
+
+# Monte Carlo slot selection draws
+MONTE_CARLO_RUNS: int = 200
 
 
 def ensure_directories() -> None:

@@ -5,6 +5,7 @@ Usage examples:
     python scripts/run_pipeline.py --live               # Full historical live download + pipeline
     python scripts/run_pipeline.py --live --incremental # Incremental live update + pipeline
     python scripts/run_pipeline.py                      # Offline reproducible run from local cache
+    python scripts/run_pipeline.py --as-of 2025-06-16   # Replay strictly as-of a historical date
 """
 
 from __future__ import annotations
@@ -19,18 +20,18 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from src.pipeline import run_pipeline
+from src.pipeline import predict_as_of, run_pipeline
 
 
 def parse_args() -> argparse.Namespace:
-    """Parse CLI arguments for live/offline and incremental execution modes."""
+    """Parse CLI arguments for live/offline, incremental, and replay modes."""
     parser = argparse.ArgumentParser(
         description="Run the Nifty Pulse NSE predictive trading pipeline end-to-end."
     )
     parser.add_argument(
         "--live",
         action="store_true",
-        help="Download fresh data from Yahoo Finance and World Bank API (default: offline cache).",
+        help="Download fresh data from Yahoo Finance, World Bank API, and NSE delivery archives.",
     )
     parser.add_argument(
         "--incremental",
@@ -41,6 +42,22 @@ def parse_args() -> argparse.Namespace:
         "--skip-tuning",
         action="store_true",
         help="Skip multi-point TimeSeriesSplit grid search for faster smoke runs.",
+    )
+    parser.add_argument(
+        "--as-of",
+        type=str,
+        default=None,
+        help="Optional YYYY-MM-DD replay cutoff date (truncates raw observations to <= as_of).",
+    )
+    parser.add_argument(
+        "--no-monte-carlo",
+        action="store_true",
+        help="Skip K=200 Monte Carlo slot randomization passes.",
+    )
+    parser.add_argument(
+        "--predict-only",
+        action="store_true",
+        help="When used with --as-of, score signals using saved model artifact without retraining.",
     )
     return parser.parse_args()
 
@@ -55,31 +72,58 @@ def main() -> int:
     args = parse_args()
     mode = "live" if args.live else "offline"
 
+    if args.predict_only:
+        if not args.as_of:
+            raise SystemExit("--predict-only requires --as-of YYYY-MM-DD.")
+        res = predict_as_of(as_of_date=args.as_of, mode=mode, save_outputs=True)
+        sigs = res["latest_signals_df"]
+        print(f"\n=== Nifty Pulse As-Of Inference ({res['latest_signals_date']}) ===")
+        if not sigs.empty:
+            print(sigs[["Ticker", "Sector", "Close", "pred_prob", "pred_excess_ret", "rank_score", "signal"]].head(15).to_string(index=False))
+        print("Note: Research simulation only — not investment advice.\n")
+        return 0
+
     summary = run_pipeline(
         mode=mode,
         incremental=args.incremental,
         skip_tuning=args.skip_tuning,
+        as_of_date=args.as_of,
+        run_monte_carlo=not args.no_monte_carlo,
     )
 
     print("\n=== Nifty Pulse Out-of-Sample Simulation Summary ===")
     print(
-        f"Best Model: {summary['modeling']['best_model_name']} "
-        f"(validation-selected threshold tau* = {summary['modeling']['best_threshold']:.2f})"
+        f"Primary Target: {summary['modeling']['primary_target']} | "
+        f"Best Model: {summary['modeling']['best_model_name']} | "
+        f"Magnitude Ranker: {summary['modeling']['best_regressor_name']} | "
+        f"Val tau*: {summary['modeling']['best_threshold']:.2f}"
     )
     print(
         f"Test Period: {summary['splits']['test']['start']} to {summary['splits']['test']['end']} "
         f"({summary['splits']['test']['trading_days']} trading days)"
     )
-    print("-" * 92)
-    print(f"{'Strategy':<34} {'Mode':<22} {'CAGR%':>7} {'Sharpe':>7} {'MaxDD%':>8} {'Win%':>7}")
-    print("-" * 92)
-    for row in summary["simulation"]["comparison_table"]:
+    comp = summary.get("simulation", {}).get("comparison_table", [])
+    if comp:
+        print("-" * 144)
         print(
-            f"{row['strategy']:<34} {row['simulation_mode']:<22} "
-            f"{row['cagr_pct']:>7.2f} {row['sharpe_ratio']:>7.3f} "
-            f"{row['max_drawdown_pct']:>8.2f} {row['win_rate_pct']:>7.2f}"
+            f"{'Strategy':<32} {'Mode':<31} {'Gross%':>7} {'Cost(INR)':>10} {'Net%':>7} "
+            f"{'Sharpe':>7} {'IR':>7} {'Alpha%':>7} {'t-stat':>7} {'p-val':>7} {'MaxDD%':>7}"
         )
-    print("-" * 92)
+        print("-" * 144)
+        for row in comp:
+            gross_str = f"{row['gross_cagr_pct']:.2f}" if row.get("gross_cagr_pct") is not None else "—"
+            cost_str = f"{row['total_cost_paid_inr']:,.0f}" if row.get("total_cost_paid_inr") is not None else "—"
+            ir_str = f"{row['information_ratio']:.3f}" if row.get("information_ratio") is not None else "None"
+            a_str = f"{row['alpha_ann_pct']:.2f}" if row.get("alpha_ann_pct") is not None else "—"
+            t_str = f"{row['alpha_t_stat']:.3f}" if row.get("alpha_t_stat") is not None else "—"
+            p_str = f"{row['alpha_p_value']:.4f}" if row.get("alpha_p_value") is not None else "—"
+            print(
+                f"{row['strategy']:<32} {row['simulation_mode']:<31} "
+                f"{gross_str:>7} {cost_str:>10} {row['cagr_pct']:>7.2f} "
+                f"{row['sharpe_ratio']:>7.3f} {ir_str:>7} {a_str:>7} {t_str:>7} {p_str:>7} "
+                f"{row['max_drawdown_pct']:>7.2f}"
+            )
+        print("-" * 144)
     print("Note: Research simulation only — not investment advice.\n")
     return 0
 

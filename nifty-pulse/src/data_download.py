@@ -8,6 +8,7 @@ Supports:
 
 from __future__ import annotations
 
+import io
 import logging
 from datetime import timedelta
 from pathlib import Path
@@ -26,6 +27,7 @@ from src.config import (
     MIN_HISTORY_DAYS,
     NSE_TICKERS,
     RAW_BENCHMARK_PATH,
+    RAW_DELIVERY_PATH,
     RAW_EQUITIES_PATH,
     RAW_MACRO_PATH,
     RAW_WORLDBANK_PATH,
@@ -35,6 +37,119 @@ from src.config import (
 )
 
 logger = logging.getLogger(__name__)
+
+DELIVERY_COLUMNS: list[str] = [
+    "Date",
+    "Ticker",
+    "traded_qty",
+    "deliverable_qty",
+    "delivery_pct",
+]
+
+
+def _empty_delivery_frame() -> pd.DataFrame:
+    """Return an empty typed NSE delivery dataframe."""
+    return pd.DataFrame(
+        {
+            "Date": pd.Series(dtype="datetime64[ns]"),
+            "Ticker": pd.Series(dtype="object"),
+            "traded_qty": pd.Series(dtype="float64"),
+            "deliverable_qty": pd.Series(dtype="float64"),
+            "delivery_pct": pd.Series(dtype="float64"),
+        }
+    )
+
+
+def parse_nse_bhavdata_csv(
+    csv_text: str,
+    trade_date: pd.Timestamp,
+    allowed_symbols: set[str] | None = None,
+) -> pd.DataFrame:
+    """Parse NSE `sec_bhavdata_full_DDMMYYYY.csv` text into canonical delivery rows."""
+    if not csv_text or "SYMBOL" not in csv_text:
+        return _empty_delivery_frame()
+    try:
+        df = pd.read_csv(io.StringIO(csv_text))
+    except Exception:
+        return _empty_delivery_frame()
+
+    df.columns = [str(c).strip().upper() for c in df.columns]
+    required = {"SYMBOL", "SERIES", "TTL_TRD_QNTY", "DELIV_QTY", "DELIV_PER"}
+    if not required.issubset(df.columns):
+        return _empty_delivery_frame()
+
+    df["SYMBOL"] = df["SYMBOL"].astype(str).str.strip().str.upper()
+    df["SERIES"] = df["SERIES"].astype(str).str.strip().str.upper()
+    df = df[df["SERIES"].isin(["EQ", "BE", "BZ"])].copy()
+    if allowed_symbols is not None:
+        df = df[df["SYMBOL"].isin(allowed_symbols)]
+    if df.empty:
+        return _empty_delivery_frame()
+
+    traded = pd.to_numeric(df["TTL_TRD_QNTY"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    deliv = pd.to_numeric(df["DELIV_QTY"], errors="coerce").fillna(0.0).clip(lower=0.0)
+    deliv_pct_raw = pd.to_numeric(df["DELIV_PER"], errors="coerce") / 100.0
+    computed_pct = np.where(traded > 0, deliv / traded, deliv_pct_raw)
+    deliv_pct = pd.Series(computed_pct, index=df.index).fillna(deliv_pct_raw).clip(0.0, 1.0)
+
+    out = pd.DataFrame(
+        {
+            "Date": pd.Timestamp(trade_date).normalize(),
+            "Ticker": df["SYMBOL"] + ".NS",
+            "traded_qty": traded.astype(float),
+            "deliverable_qty": deliv.astype(float),
+            "delivery_pct": deliv_pct.astype(float),
+        }
+    )
+    out = out.dropna(subset=["delivery_pct"]).drop_duplicates(subset=["Date", "Ticker"], keep="last")
+    return out[DELIVERY_COLUMNS].reset_index(drop=True)
+
+
+def parse_nse_mto_dat(
+    mto_text: str,
+    trade_date: pd.Timestamp,
+    allowed_symbols: set[str] | None = None,
+) -> pd.DataFrame:
+    """Parse NSE legacy `MTO_DDMMYYYY.DAT` (record type 20) into canonical delivery rows."""
+    if not mto_text or "," not in mto_text:
+        return _empty_delivery_frame()
+
+    rows: list[dict[str, object]] = []
+    norm_date = pd.Timestamp(trade_date).normalize()
+    for raw_line in mto_text.splitlines():
+        parts = [p.strip() for p in raw_line.split(",")]
+        # Format: 20, <sr_no>, <symbol>, <series>, <qty_traded>, <deliverable_qty>, <deliv_pct>
+        if len(parts) < 7 or parts[0] != "20":
+            continue
+        symbol = parts[2].upper()
+        series = parts[3].upper()
+        if series not in {"EQ", "BE", "BZ"}:
+            continue
+        if allowed_symbols is not None and symbol not in allowed_symbols:
+            continue
+        try:
+            traded = float(parts[4])
+            deliv = float(parts[5])
+            pct = float(parts[6]) / 100.0
+        except ValueError:
+            continue
+        if traded > 0 and deliv >= 0:
+            pct = min(max(deliv / traded, 0.0), 1.0)
+        else:
+            pct = min(max(pct, 0.0), 1.0)
+        rows.append(
+            {
+                "Date": norm_date,
+                "Ticker": f"{symbol}.NS",
+                "traded_qty": max(traded, 0.0),
+                "deliverable_qty": max(deliv, 0.0),
+                "delivery_pct": pct,
+            }
+        )
+
+    if not rows:
+        return _empty_delivery_frame()
+    return pd.DataFrame(rows).drop_duplicates(subset=["Date", "Ticker"], keep="last").reset_index(drop=True)
 
 
 def _clean_single_ohlcv(df: pd.DataFrame, ticker: str) -> pd.DataFrame:
@@ -367,14 +482,154 @@ def download_worldbank_india_macro(
     return empty
 
 
+def download_delivery_volume(
+    tickers: list[str] | None = None,
+    trading_dates: list[pd.Timestamp] | None = None,
+    incremental: bool = True,
+    lookback_days: int = 120,
+    cache_path: Path = RAW_DELIVERY_PATH,
+) -> pd.DataFrame:
+    """Download NSE security-wise delivery volume % archives and cache to parquet.
+
+    Attempts NSE `sec_bhavdata_full_DDMMYYYY.csv` and legacy `MTO_DDMMYYYY.DAT`
+    archives across recent NSE trading days. If Akamai/NSE blocks automated requests
+    (HTTP 403/timeout), aborts cleanly with a warning and falls back to existing cache
+    or an empty typed frame so downstream features degrade without synthetic noise.
+    """
+    ensure_directories()
+    universe = tickers or NSE_TICKERS
+    allowed_symbols = {t.replace(".NS", "").upper() for t in universe}
+
+    existing_df = _empty_delivery_frame()
+    cached_dates: set[pd.Timestamp] = set()
+    if incremental and cache_path.exists():
+        existing_df = pd.read_parquet(cache_path)
+        if not existing_df.empty:
+            existing_df["Date"] = pd.to_datetime(existing_df["Date"]).dt.normalize()
+            cached_dates = set(existing_df["Date"].unique())
+
+    if trading_dates is None:
+        if RAW_BENCHMARK_PATH.exists():
+            bm = pd.read_parquet(RAW_BENCHMARK_PATH)
+            target_dates = sorted(pd.to_datetime(bm["Date"]).dt.normalize().unique())[-lookback_days:]
+        else:
+            target_dates = list(pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=lookback_days))
+    else:
+        target_dates = sorted(pd.to_datetime(trading_dates).normalize().unique())[-lookback_days:]
+
+    dates_to_fetch = [dt for dt in target_dates if dt not in cached_dates]
+    fetched_frames: list[pd.DataFrame] = []
+
+    if dates_to_fetch:
+        headers = {
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            ),
+            "Accept": "text/csv,text/plain,text/html,*/*;q=0.8",
+            "Accept-Language": "en-US,en;q=0.9",
+            "Referer": "https://www.nseindia.com/",
+        }
+        session = requests.Session()
+        try:
+            session.get("https://www.nseindia.com/", headers=headers, timeout=5)
+        except Exception:
+            pass
+
+        consecutive_blocked = 0
+        for dt in reversed(dates_to_fetch):
+            ddmmyyyy = dt.strftime("%d%m%Y")
+            urls = [
+                ("csv", f"https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{ddmmyyyy}.csv"),
+                ("mto", f"https://nsearchives.nseindia.com/archives/equities/mto/MTO_{ddmmyyyy}.DAT"),
+                ("csv", f"https://archives.nseindia.com/products/content/sec_bhavdata_full_{ddmmyyyy}.csv"),
+                ("mto", f"https://archives.nseindia.com/archives/equities/mto/MTO_{ddmmyyyy}.DAT"),
+            ]
+            day_df = _empty_delivery_frame()
+            blocked_today = True
+            for fmt, url in urls:
+                try:
+                    resp = session.get(url, headers=headers, timeout=6)
+                    if resp.status_code == 200 and resp.text:
+                        blocked_today = False
+                        parsed = (
+                            parse_nse_bhavdata_csv(resp.text, dt, allowed_symbols)
+                            if fmt == "csv"
+                            else parse_nse_mto_dat(resp.text, dt, allowed_symbols)
+                        )
+                        if not parsed.empty:
+                            day_df = parsed
+                            break
+                    elif resp.status_code == 404:
+                        # Holiday or archive removed — not a WAF block
+                        blocked_today = False
+                except Exception:
+                    continue
+
+            if not day_df.empty:
+                fetched_frames.append(day_df)
+                consecutive_blocked = 0
+            elif blocked_today:
+                consecutive_blocked += 1
+                if consecutive_blocked >= 3:
+                    logger.warning(
+                        "NSE delivery archive blocked requests (%d consecutive failures; WAF 403/timeout). "
+                        "Using %d cached rows without fabricating delivery volume.",
+                        consecutive_blocked,
+                        len(existing_df),
+                    )
+                    break
+
+    parts = [df for df in (existing_df, *fetched_frames) if not df.empty]
+    if parts:
+        combined = (
+            pd.concat(parts, ignore_index=True)
+            .drop_duplicates(subset=["Date", "Ticker"], keep="last")
+            .sort_values(["Date", "Ticker"])
+            .reset_index(drop=True)
+        )
+    else:
+        combined = _empty_delivery_frame()
+
+    combined.to_parquet(cache_path, index=False)
+    logger.info(
+        "NSE delivery archive cache updated: %d rows across %d trading days.",
+        len(combined),
+        combined["Date"].nunique() if not combined.empty else 0,
+    )
+    return combined
+
+
+def _apply_as_of_cutoff(data: dict[str, pd.DataFrame], as_of_date: str | None) -> dict[str, pd.DataFrame]:
+    """Strictly truncate all raw dataframes to observations <= as_of_date for replay integrity."""
+    if not as_of_date:
+        return data
+    cutoff = pd.Timestamp(as_of_date).normalize()
+    sliced: dict[str, pd.DataFrame] = {}
+    for key, frame in data.items():
+        if frame is None or frame.empty:
+            sliced[key] = frame
+            continue
+        out = frame.copy()
+        if "Date" in out.columns:
+            out["Date"] = pd.to_datetime(out["Date"]).dt.normalize()
+            out = out[out["Date"] <= cutoff].reset_index(drop=True)
+        elif "Year" in out.columns:
+            out = out[out["Year"].astype("int64") <= cutoff.year].reset_index(drop=True)
+        sliced[key] = out
+    return sliced
+
+
 def load_all_data(
     mode: Literal["live", "offline"] = "offline",
     incremental: bool = False,
+    as_of_date: str | None = None,
 ) -> dict[str, pd.DataFrame]:
-    """Load equities, Nifty 50 benchmark, cross-asset macro, and World Bank India data.
+    """Load equities, Nifty 50 benchmark, cross-asset macro, World Bank, and NSE delivery data.
 
     In `offline` mode, reads directly from local cached parquet files with zero network calls.
-    In `live` mode, downloads fresh (or incremental) data from Yahoo Finance & World Bank.
+    In `live` mode, downloads fresh (or incremental) data from Yahoo Finance, World Bank, and NSE archives.
+    When `as_of_date` is specified, strictly filters every dataset to Date <= as_of_date.
     """
     ensure_directories()
     if mode == "offline":
@@ -393,16 +648,35 @@ def load_all_data(
             if RAW_WORLDBANK_PATH.exists()
             else pd.DataFrame(columns=["Year", *WORLDBANK_INDICATORS.keys()])
         )
-        return {
+        delivery_df = (
+            pd.read_parquet(RAW_DELIVERY_PATH)
+            if RAW_DELIVERY_PATH.exists()
+            else _empty_delivery_frame()
+        )
+        data = {
             "equities": pd.read_parquet(RAW_EQUITIES_PATH),
             "benchmark": pd.read_parquet(RAW_BENCHMARK_PATH),
             "macro": pd.read_parquet(RAW_MACRO_PATH),
             "worldbank": wb_df,
+            "delivery": delivery_df,
         }
+        return _apply_as_of_cutoff(data, as_of_date)
 
-    return {
-        "equities": download_equities(incremental=incremental),
-        "benchmark": download_benchmark(incremental=incremental),
-        "macro": download_macro_cross_assets(incremental=incremental),
-        "worldbank": download_worldbank_india_macro(),
-    }
+    eq_df = download_equities(incremental=incremental)
+    bm_df = download_benchmark(incremental=incremental)
+    mc_df = download_macro_cross_assets(incremental=incremental)
+    wb_df = download_worldbank_india_macro()
+    deliv_df = download_delivery_volume(
+        trading_dates=sorted(eq_df["Date"].unique()) if not eq_df.empty else None,
+        incremental=incremental,
+    )
+    return _apply_as_of_cutoff(
+        {
+            "equities": eq_df,
+            "benchmark": bm_df,
+            "macro": mc_df,
+            "worldbank": wb_df,
+            "delivery": deliv_df,
+        },
+        as_of_date,
+    )

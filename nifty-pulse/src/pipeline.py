@@ -1,11 +1,11 @@
 """End-to-end orchestration pipeline for Nifty Pulse.
 
 Runs the full workflow without opening any notebook:
-  1. Data Ingestion (offline cache or live/incremental yfinance + World Bank API)
-  2. Unified Feature Engineering & EDA
-  3. Chronological Model Training, TimeSeriesSplit Tuning & Validation Threshold Selection
-  4. Vectorized & Exact Capital-Aware Strategy Simulation vs Nifty 50 Benchmark
-  5. Export structured JSON/CSV reports and latest NSE trading signals
+  1. Data Ingestion (offline cache or live/incremental + NSE delivery volume + World Bank)
+  2. Unified Feature Engineering & EDA (`beats_nifty_5d` + `target_excess_ret_5d` + 5 delivery features)
+  3. Chronological Splits, Classifier + Magnitude Regressor Training & Walk-Forward Retraining
+  4. Exact Capital Simulation (6.5% Cash Leg, Top-K Ranked Allocation, Timing-Rule Baseline, Monte Carlo K=200)
+  5. Export structured JSON/CSV reports and latest NSE trading signals (supports `--as-of` replay)
 """
 
 from __future__ import annotations
@@ -13,21 +13,27 @@ from __future__ import annotations
 import json
 import logging
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Literal
 
 import pandas as pd
 
 from src.config import (
     HOLDING_PERIOD_DAYS,
+    INDIA_RISK_FREE_RATE,
     INITIAL_CAPITAL_INR,
+    KILL_SWITCH_MIN_BREADTH,
+    KILL_SWITCH_PROB_FLOOR,
+    MONTE_CARLO_RUNS,
+    PREDICTIONS_DIR,
     RANDOM_SEED,
     REPORTS_DIR,
     TRANSACTION_COST_BPS_PER_SIDE,
     ensure_directories,
 )
 from src.data_download import load_all_data
-from src.features import build_unified_features, run_eda
-from src.models import train_and_evaluate_models
+from src.features import MAGNITUDE_TARGET, PRIMARY_TARGET, build_unified_features, run_eda
+from src.models import predict_with_saved_model, train_and_evaluate_models
 from src.strategies import run_all_strategies
 
 logger = logging.getLogger(__name__)
@@ -35,17 +41,22 @@ logger = logging.getLogger(__name__)
 
 def _export_simulator_payload(test_pred_df: pd.DataFrame) -> dict[str, Any]:
     """Build a compact out-of-sample bar payload for interactive client-side strategy simulation."""
+    if test_pred_df.empty:
+        return {
+            "holding_period_days": HOLDING_PERIOD_DAYS,
+            "initial_capital_inr": INITIAL_CAPITAL_INR,
+            "rebalance_periods": [],
+        }
     df = test_pred_df.sort_values(["Date", "Ticker"]).copy()
     dates = sorted(df["Date"].unique())
     bm_series = df.groupby("Date")["nifty_close"].first().reindex(dates).ffill()
     vix_series = df.groupby("Date")["india_vix_regime_z"].first().reindex(dates).fillna(0.0)
+    score_col = "rank_score" if "rank_score" in df.columns else "pred_prob"
 
-    # Compact per-rebalance-day top/bottom candidate bars plus daily mark-to-market closes
-    # Group by date: store compact tuple arrays to keep JSON lightweight and fast
     rebalance_days: list[dict[str, Any]] = []
     for idx in range(0, len(dates) - 1, HOLDING_PERIOD_DAYS):
         dt = dates[idx]
-        day_df = df[df["Date"] == dt].sort_values("pred_prob", ascending=False)
+        day_df = df[df["Date"] == dt].sort_values(score_col, ascending=False)
         exit_idx = min(idx + HOLDING_PERIOD_DAYS, len(dates) - 1)
         exit_dt = dates[exit_idx]
         candidates = []
@@ -55,6 +66,8 @@ def _export_simulator_payload(test_pred_df: pd.DataFrame) -> dict[str, Any]:
                     "t": str(r["Ticker"]).replace(".NS", ""),
                     "s": str(r["Sector"]),
                     "p": round(float(r["pred_prob"]), 4),
+                    "rs": round(float(r[score_col]), 4),
+                    "ex": round(float(r.get("pred_excess_ret", 0.0)), 5),
                     "r": round(float(r["target_ret_5d"]), 5),
                     "m": round(float(r["fwd_min_ret_5d"]), 5),
                     "v": round(float(r["realized_vol_20d"]), 4),
@@ -78,23 +91,80 @@ def _export_simulator_payload(test_pred_df: pd.DataFrame) -> dict[str, Any]:
     }
 
 
+def predict_as_of(
+    as_of_date: str,
+    mode: Literal["live", "offline"] = "offline",
+    model_artifact_path: Path | None = None,
+    save_outputs: bool = False,
+) -> dict[str, Any]:
+    """Build causal features strictly <= as_of_date and score using saved model artifacts without retraining."""
+    ensure_directories()
+    raw_data = load_all_data(mode=mode, incremental=False, as_of_date=as_of_date)
+    unified_df, to_predict, numeric_cols, dummies_cols = build_unified_features(
+        equities_df=raw_data["equities"],
+        benchmark_df=raw_data["benchmark"],
+        macro_df=raw_data["macro"],
+        worldbank_df=raw_data["worldbank"],
+        delivery_df=raw_data.get("delivery"),
+        save=False,
+    )
+    if unified_df.empty:
+        return {
+            "as_of_date": as_of_date,
+            "latest_signals_date": "",
+            "feature_groups": {
+                "TO_PREDICT": to_predict,
+                "NUMERIC": numeric_cols,
+                "DUMMIES": dummies_cols,
+            },
+            "unified_features_df": unified_df,
+            "latest_signals_df": pd.DataFrame(),
+        }
+
+    latest_date = unified_df["Date"].max()
+    latest_df = unified_df[unified_df["Date"] == latest_date].copy().reset_index(drop=True)
+    latest_signals_df = predict_with_saved_model(
+        latest_df,
+        model_artifact_path=model_artifact_path,
+    )
+    if save_outputs and not latest_signals_df.empty:
+        latest_signals_df.to_csv(PREDICTIONS_DIR / "latest_signals.csv", index=False)
+
+    return {
+        "as_of_date": as_of_date,
+        "latest_signals_date": pd.Timestamp(latest_date).strftime("%Y-%m-%d"),
+        "feature_groups": {
+            "TO_PREDICT": to_predict,
+            "NUMERIC": numeric_cols,
+            "DUMMIES": dummies_cols,
+        },
+        "unified_features_df": unified_df,
+        "latest_signals_df": latest_signals_df,
+    }
+
+
 def run_pipeline(
     mode: Literal["live", "offline"] = "offline",
     incremental: bool = False,
     skip_tuning: bool = False,
+    as_of_date: str | None = None,
+    run_monte_carlo: bool = True,
+    save_outputs: bool = True,
+    model_artifact_path: Path | None = None,
 ) -> dict[str, Any]:
-    """Execute the full Nifty Pulse research pipeline end-to-end and persist all outputs."""
+    """Execute the full Nifty Pulse research pipeline end-to-end and persist outputs."""
     ensure_directories()
     logger.info(
-        "Starting Nifty Pulse pipeline | mode=%s | incremental=%s | skip_tuning=%s | seed=%d",
+        "Starting Nifty Pulse pipeline | mode=%s | incremental=%s | skip_tuning=%s | as_of=%s | seed=%d",
         mode,
         incremental,
         skip_tuning,
+        as_of_date or "latest",
         RANDOM_SEED,
     )
 
-    # 1. Ingestion
-    raw_data = load_all_data(mode=mode, incremental=incremental)
+    # 1. Ingestion (optionally truncated to Date <= as_of_date)
+    raw_data = load_all_data(mode=mode, incremental=incremental, as_of_date=as_of_date)
 
     # 2. Unified Feature Engineering & EDA
     unified_df, to_predict, numeric_cols, dummies_cols = build_unified_features(
@@ -102,43 +172,62 @@ def run_pipeline(
         benchmark_df=raw_data["benchmark"],
         macro_df=raw_data["macro"],
         worldbank_df=raw_data["worldbank"],
-        save=True,
+        delivery_df=raw_data.get("delivery"),
+        save=save_outputs,
     )
     eda_summary = run_eda(unified_df, numeric_cols, dummies_cols)
-    with open(REPORTS_DIR / "eda_summary.json", "w", encoding="utf-8") as fh:
-        json.dump(eda_summary, fh, indent=2)
+    if save_outputs:
+        with open(REPORTS_DIR / "eda_summary.json", "w", encoding="utf-8") as fh:
+            json.dump(eda_summary, fh, indent=2)
 
-    # 3. Modeling, Tuning & Predictions
+    # 3. Modeling, Magnitude Ranking & Semi-Annual Walk-Forward Retraining
     feature_cols = numeric_cols + dummies_cols
     model_output = train_and_evaluate_models(
         unified_df=unified_df,
         feature_cols=feature_cols,
         skip_tuning=skip_tuning,
+        save_artifacts=save_outputs,
+        model_artifact_path=model_artifact_path,
     )
 
-    # 4. Strategy Simulation & Metrics vs Nifty 50 Benchmark
-    sim_output = run_all_strategies(
-        test_pred_df=model_output["test_predictions_df"],
-        threshold=model_output["best_threshold"],
-    )
+    # 4. Strategy Simulation vs Nifty 50 Benchmark & Timing-Rule Baseline
+    test_pred_df = model_output["test_predictions_df"]
+    wf_test_pred_df = model_output["walk_forward"]["test_predictions_df"]
+    sim_output: dict[str, Any] = {}
+    if not test_pred_df.empty and test_pred_df["Date"].nunique() >= 2:
+        sim_output = run_all_strategies(
+            test_pred_df=test_pred_df,
+            threshold=model_output["best_threshold"],
+            wf_test_pred_df=wf_test_pred_df,
+            run_monte_carlo=run_monte_carlo,
+            save_artifacts=save_outputs,
+        )
 
     # 5. Export Master Summary & Simulator Payload
     latest_signals = model_output["latest_signals_df"].copy()
-    latest_signals["Date"] = latest_signals["Date"].dt.strftime("%Y-%m-%d")
+    if not latest_signals.empty:
+        latest_signals["Date"] = pd.to_datetime(latest_signals["Date"]).dt.strftime("%Y-%m-%d")
 
     summary: dict[str, Any] = {
         "generated_at_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC"),
         "run_mode": mode,
         "incremental": incremental,
+        "as_of_date": as_of_date,
         "random_seed": RANDOM_SEED,
         "disclaimer": (
             "Educational research project for DataTalksClub Stock Markets Analytics Zoomcamp. "
             "Historical simulation results do not guarantee future performance and do not constitute investment advice."
         ),
         "config": {
+            "primary_target": PRIMARY_TARGET,
+            "magnitude_target": MAGNITUDE_TARGET,
             "initial_capital_inr": INITIAL_CAPITAL_INR,
+            "cash_rate_annual": INDIA_RISK_FREE_RATE,
             "transaction_cost_bps_per_side": TRANSACTION_COST_BPS_PER_SIDE,
             "holding_period_days": HOLDING_PERIOD_DAYS,
+            "kill_switch_prob_floor": KILL_SWITCH_PROB_FLOOR,
+            "kill_switch_min_breadth": KILL_SWITCH_MIN_BREADTH,
+            "monte_carlo_runs": MONTE_CARLO_RUNS if run_monte_carlo else 0,
             "universe_size": int(unified_df["Ticker"].nunique()),
             "benchmark": "^NSEI (Nifty 50)",
         },
@@ -150,30 +239,44 @@ def run_pipeline(
         "eda": eda_summary,
         "splits": model_output["splits"],
         "modeling": {
+            "primary_target": model_output["primary_target"],
+            "magnitude_target": model_output["magnitude_target"],
             "best_model_name": model_output["best_model_name"],
             "best_threshold": model_output["best_threshold"],
+            "best_regressor_name": model_output["best_regressor_name"],
+            "magnitude_models": model_output["magnitude_models"],
             "model_artifact_path": model_output["model_artifact_path"],
             "models": model_output["models"],
+            "chosen_model_precision_breakdown": model_output["chosen_model_precision_breakdown"],
+            "walk_forward": {
+                "enabled": model_output["walk_forward"]["enabled"],
+                "metrics": model_output["walk_forward"]["metrics"],
+                "folds": model_output["walk_forward"]["folds"],
+            },
             "feature_importances": model_output["feature_importances"][:25],
         },
-        "simulation": {
-            "best_strategy_id": sim_output["best_strategy_id"],
-            "benchmark": sim_output["benchmark"],
-            "strategies": sim_output["strategies"],
-            "equity_curves": sim_output["equity_curves"],
-            "comparison_table": sim_output["comparison_table"],
-        },
+        "simulation": sim_output,
         "latest_signals_date": str(latest_signals["Date"].iloc[0]) if not latest_signals.empty else "",
         "latest_signals": latest_signals.head(25).round(4).to_dict(orient="records"),
+        "artifacts": {
+            "unified_features_df": unified_df,
+            "test_predictions_df": test_pred_df,
+            "wf_test_predictions_df": wf_test_pred_df,
+            "latest_signals_df": model_output["latest_signals_df"],
+        },
     }
 
-    report_path = REPORTS_DIR / "pipeline_summary.json"
-    with open(report_path, "w", encoding="utf-8") as fh:
-        json.dump(summary, fh, indent=2)
+    if save_outputs:
+        # Exclude bulky DataFrame objects when serializing JSON
+        json_summary = {k: v for k, v in summary.items() if k != "artifacts"}
+        report_path = REPORTS_DIR / "pipeline_summary.json"
+        with open(report_path, "w", encoding="utf-8") as fh:
+            json.dump(json_summary, fh, indent=2)
 
-    sim_payload = _export_simulator_payload(model_output["test_predictions_df"])
-    with open(REPORTS_DIR / "simulator_periods.json", "w", encoding="utf-8") as fh:
-        json.dump(sim_payload, fh)
+        sim_payload = _export_simulator_payload(test_pred_df)
+        with open(REPORTS_DIR / "simulator_periods.json", "w", encoding="utf-8") as fh:
+            json.dump(sim_payload, fh)
 
-    logger.info("Pipeline finished cleanly. Summary written to %s", report_path)
+        logger.info("Pipeline finished cleanly. Summary written to %s", report_path)
+
     return summary

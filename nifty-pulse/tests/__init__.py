@@ -1,0 +1,1 @@
+"""Nifty Pulse test package."""

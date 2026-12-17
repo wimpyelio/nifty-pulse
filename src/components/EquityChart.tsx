@@ -15,6 +15,61 @@ export interface ChartSeriesDef {
   values: number[];
 }
 
+interface DateRangeUnderlineBarProps {
+  dateRange: DateRangeOption;
+  onDateRangeChange: (next: DateRangeOption) => void;
+  startIso?: string;
+  endIso?: string;
+  pointCount?: number;
+}
+
+export function DateRangeUnderlineBar({
+  dateRange,
+  onDateRangeChange,
+  startIso,
+  endIso,
+  pointCount,
+}: DateRangeUnderlineBarProps) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--rule)] pb-2">
+      <div
+        className="flex flex-wrap items-center gap-4 sm:gap-6"
+        role="group"
+        aria-label="Graph date range filter"
+      >
+        {DATE_RANGE_OPTIONS.map((opt) => {
+          const active = dateRange === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              data-testid={`range-btn-${opt.id}`}
+              aria-pressed={active}
+              onClick={() => onDateRangeChange(opt.id)}
+              className={`relative pb-2 -mb-[9px] text-xs sm:text-[13px] whitespace-nowrap shrink-0 transition-colors cursor-pointer border-b-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                active
+                  ? 'border-[var(--accent)] text-[var(--ink)] font-semibold'
+                  : 'border-transparent text-[var(--ink-muted)] hover:text-[var(--ink)] font-medium'
+              }`}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+
+      {startIso && endIso && typeof pointCount === 'number' && (
+        <span
+          data-testid="chart-date-window"
+          className="num text-[11px] text-[var(--ink-muted)] whitespace-nowrap"
+        >
+          {startIso} → {endIso} ({pointCount} pts)
+        </span>
+      )}
+    </div>
+  );
+}
+
 interface EquityChartProps {
   dates: string[];
   series: ChartSeriesDef[];
@@ -23,6 +78,7 @@ interface EquityChartProps {
   height?: number;
   dateRange: DateRangeOption;
   onDateRangeChange: (next: DateRangeOption) => void;
+  showInlineRangeBar?: boolean;
 }
 
 export function EquityChart({
@@ -33,6 +89,7 @@ export function EquityChart({
   height = 310,
   dateRange,
   onDateRangeChange,
+  showInlineRangeBar = false,
 }: EquityChartProps) {
   const [chartMode, setChartMode] = useState<'equity' | 'drawdown'>('equity');
   const [hiddenKeys, setHiddenKeys] = useState<Record<string, boolean>>({});
@@ -83,7 +140,7 @@ export function EquityChart({
 
   const width = 920;
   const padLeft = 74;
-  const padRight = 28;
+  const padRight = 24;
   const padTop = 18;
   const padBottom = 34;
   const innerW = width - padLeft - padRight;
@@ -119,41 +176,41 @@ export function EquityChart({
   const rangeEnd = filteredDates[filteredDates.length - 1] ?? '';
 
   return (
-    <section className="bg-[#0D1422] border border-slate-800 rounded-lg p-5">
-      <div className="flex flex-col gap-3 pb-4 border-b border-slate-800/80">
+    <figure className="border border-[var(--rule)] bg-[var(--surface)] rounded-md p-4 sm:p-5">
+      <div className="flex flex-col gap-3 pb-3.5 border-b border-[var(--rule)]">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <div>
-            <h2 className="text-base font-semibold text-slate-100">{title}</h2>
-            {subtitle && <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>}
+            <figcaption className="text-sm font-semibold text-[var(--ink)]">{title}</figcaption>
+            {subtitle && <p className="text-xs text-[var(--ink-muted)] mt-0.5">{subtitle}</p>}
           </div>
 
           <div className="flex items-center gap-3 self-start sm:self-auto">
-            <span className="num text-xs text-slate-400 whitespace-nowrap">
+            <span className="num text-xs text-[var(--ink-muted)] whitespace-nowrap">
               {filteredDates[activeIdx] ?? ''}
             </span>
             <div
-              className="inline-flex items-center p-1 bg-[#131C2E] border border-slate-800 rounded-md"
+              className="inline-flex items-center p-0.5 bg-[var(--surface-subtle)] border border-[var(--rule)] rounded-sm"
               role="group"
               aria-label="Chart display mode"
             >
               <button
                 type="button"
                 onClick={() => setChartMode('equity')}
-                className={`px-3 py-1 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-medium rounded-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   chartMode === 'equity'
-                    ? 'bg-slate-800 text-slate-100'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[var(--surface)] text-[var(--ink)] border border-[var(--rule-strong)]'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink)] border border-transparent'
                 }`}
               >
-                Equity Curve (₹)
+                Equity (₹)
               </button>
               <button
                 type="button"
                 onClick={() => setChartMode('drawdown')}
-                className={`px-3 py-1 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 text-xs font-medium rounded-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   chartMode === 'drawdown'
-                    ? 'bg-slate-800 text-slate-100'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[var(--surface)] text-[var(--ink)] border border-[var(--rule-strong)]'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink)] border border-transparent'
                 }`}
               >
                 Drawdown (%)
@@ -162,40 +219,15 @@ export function EquityChart({
           </div>
         </div>
 
-        {/* Google-style Time-Range Filter Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <div
-            className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#131C2E] border border-slate-800 rounded-md"
-            role="group"
-            aria-label="Graph date range filter"
-          >
-            {DATE_RANGE_OPTIONS.map((opt) => {
-              const active = dateRange === opt.id;
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  data-testid={`range-btn-${opt.id}`}
-                  aria-pressed={active}
-                  onClick={() => onDateRangeChange(opt.id)}
-                  className={`px-2.5 py-1 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
-                    active
-                      ? 'bg-emerald-600 text-white'
-                      : 'text-slate-400 hover:text-slate-100 hover:bg-slate-800/60'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
-          </div>
-          <span
-            data-testid="chart-date-window"
-            className="num text-[11px] text-slate-400 whitespace-nowrap"
-          >
-            Showing {rangeStart} → {rangeEnd} ({filteredDates.length} pts)
-          </span>
-        </div>
+        {showInlineRangeBar && (
+          <DateRangeUnderlineBar
+            dateRange={dateRange}
+            onDateRangeChange={onDateRangeChange}
+            startIso={rangeStart}
+            endIso={rangeEnd}
+            pointCount={filteredDates.length}
+          />
+        )}
       </div>
 
       {/* Interactive Legend Strip */}
@@ -210,20 +242,19 @@ export function EquityChart({
               key={s.key}
               type="button"
               onClick={() => toggleSeries(s.key)}
-              className={`inline-flex items-center gap-2 transition-opacity whitespace-nowrap cursor-pointer ${
+              className={`inline-flex items-center gap-2 transition-opacity whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-xs ${
                 isHidden ? 'opacity-35 line-through' : 'opacity-100'
               }`}
             >
               <span
-                className="inline-block w-3.5 h-0.5 shrink-0"
+                className="inline-block w-4 h-0 shrink-0"
                 style={{
-                  backgroundColor: s.color,
-                  borderTop: s.dashed ? `2px dashed ${s.color}` : undefined,
+                  borderTop: `${s.dashed ? '2px dashed' : '2.5px solid'} ${s.color}`,
                 }}
               />
-              <span className="text-slate-300 font-medium">{s.label}</span>
+              <span className="text-[var(--ink-secondary)] font-medium">{s.label}</span>
               {!isHidden && (
-                <span className="num text-slate-100 font-semibold">
+                <span className="num text-[var(--ink)] font-semibold">
                   {chartMode === 'equity' ? formatInr(val) : formatSignedPct(val, 2)}
                 </span>
               )}
@@ -262,14 +293,15 @@ export function EquityChart({
                   y1={y}
                   x2={width - padRight}
                   y2={y}
-                  stroke="#1e293b"
+                  stroke="var(--rule)"
                   strokeWidth={1}
                 />
                 <text
                   x={padLeft - 10}
                   y={y + 4}
                   textAnchor="end"
-                  className="fill-slate-400 text-[11px]"
+                  fill="var(--ink-muted)"
+                  fontSize={11}
                   style={{ fontFamily: 'var(--font-mono)' }}
                 >
                   {label}
@@ -285,7 +317,7 @@ export function EquityChart({
               y1={yFor(1_000_000)}
               x2={width - padRight}
               y2={yFor(1_000_000)}
-              stroke="#475569"
+              stroke="var(--rule-strong)"
               strokeWidth={1}
               strokeDasharray="3 3"
             />
@@ -310,7 +342,7 @@ export function EquityChart({
             );
           })}
 
-          {/* Point markers for short 3-day windows so individual days read clearly */}
+          {/* Point markers for short windows */}
           {filteredDates.length <= 6 &&
             plottedSeries.map((s) =>
               s.plotted.map((v, i) => (
@@ -318,10 +350,10 @@ export function EquityChart({
                   key={`${s.key}-pt-${i}`}
                   cx={xFor(i)}
                   cy={yFor(v)}
-                  r={3}
+                  r={3.25}
                   fill={s.color}
-                  stroke="#0d1422"
-                  strokeWidth={1.25}
+                  stroke="var(--surface)"
+                  strokeWidth={1.5}
                 />
               )),
             )}
@@ -334,7 +366,7 @@ export function EquityChart({
                 y1={padTop}
                 x2={xFor(hoverIdx)}
                 y2={padTop + innerH}
-                stroke="#64748b"
+                stroke="var(--ink-muted)"
                 strokeWidth={1}
                 strokeDasharray="2 2"
               />
@@ -345,7 +377,7 @@ export function EquityChart({
                   cy={yFor(s.plotted[hoverIdx] ?? 0)}
                   r={3.5}
                   fill={s.color}
-                  stroke="#0d1422"
+                  stroke="var(--surface)"
                   strokeWidth={1.5}
                 />
               ))}
@@ -361,7 +393,8 @@ export function EquityChart({
               textAnchor={
                 pos === 0 ? 'start' : pos === xTickIndices.length - 1 ? 'end' : 'middle'
               }
-              className="fill-slate-400 text-[11px]"
+              fill="var(--ink-muted)"
+              fontSize={11}
               style={{ fontFamily: 'var(--font-mono)' }}
             >
               {formatAxisDateLabel(filteredDates[idx] ?? '', dateRange)}
@@ -369,6 +402,6 @@ export function EquityChart({
           ))}
         </svg>
       </div>
-    </section>
+    </figure>
   );
 }

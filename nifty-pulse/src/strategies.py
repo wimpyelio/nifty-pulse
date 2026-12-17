@@ -1,29 +1,37 @@
-"""Trading strategies with both vectorized and exact capital-aware daily portfolio simulation.
+"""Trading strategies with exact capital-aware daily portfolio simulation, 6.5% T-bill cash leg,
+ranking-based slot allocation, timing-rule benchmark, and Monte Carlo slot selection.
 
-Implements 3 distinct strategies over model probability predictions:
-1. prob_topk_momentum: Equal-weighted Long Top-K stocks exceeding probability threshold tau.
-2. vol_filtered_risk_managed: Inverse-volatility weighted Long with India VIX regime exposure
-   scaling, max concurrent positions cap, and -4% trade-level stop-loss protection.
-3. relative_strength_long_short: Market-neutral Long Top-K / Short Bottom-K cross-sectional spread.
+Implements:
+1. prob_topk_momentum: Top-K ranked NSE stocks (after breadth kill-switch), 5-day horizon.
+2. vol_filtered_risk_managed: Inverse-vol weighted Top-K with India VIX scaling & -4% stop-loss.
+3. relative_strength_long_short: Market-neutral Top-K Long / Bottom-K Short spread.
+4. timing_rule_nifty50: No-ML rule-based Nifty 50 proxy benchmark using identical regime gate,
+   cash leg, and 15 bps/side friction.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
 
 from src.config import (
     HOLDING_PERIOD_DAYS,
+    INDIA_RISK_FREE_RATE,
     INITIAL_CAPITAL_INR,
+    KILL_SWITCH_MIN_BREADTH,
+    KILL_SWITCH_PROB_FLOOR,
     LONG_SHORT_BOTTOM_K,
     LONG_SHORT_TOP_K,
     MAX_CONCURRENT_POSITIONS,
+    MONTE_CARLO_RUNS,
+    RANDOM_SEED,
     SIMULATIONS_DIR,
     STOP_LOSS_PCT,
     TOP_K_POSITIONS,
+    TRADING_DAYS_PER_YEAR,
     TRANSACTION_COST_BPS_PER_SIDE,
     VIX_STRESS_SCALE,
     VIX_STRESS_ZSCORE,
@@ -49,6 +57,7 @@ class OpenPosition:
     entry_price: float
     notional_inr: float
     shares: float
+    entry_cost_inr: float = 0.0
     bars_held: int = 0
     stop_loss_pct: float | None = None
     entry_prob: float = 0.5
@@ -71,17 +80,23 @@ def build_benchmark_equity(
 def run_vectorized_simulation(
     test_pred_df: pd.DataFrame,
     strategy_id: str,
-    threshold: float,
+    threshold: float = KILL_SWITCH_PROB_FLOOR,
     initial_capital: float = INITIAL_CAPITAL_INR,
     cost_bps_per_side: float = TRANSACTION_COST_BPS_PER_SIDE,
+    allocation_mode: Literal["ranked", "threshold"] = "ranked",
+    cash_rate_annual: float = INDIA_RISK_FREE_RATE,
+    kill_switch_min_breadth: int = KILL_SWITCH_MIN_BREADTH,
+    benchmark_equity: pd.Series | None = None,
+    gross_cagr_pct: float | None = None,
 ) -> dict[str, Any]:
-    """Fast vectorized simulation using non-overlapping weekly (5-day) signal-weighted returns."""
+    """Fast vectorized simulation with idle cash earning `cash_rate_annual`."""
     df = test_pred_df.sort_values(["Date", "Ticker"]).copy()
+    score_col = "rank_score" if "rank_score" in df.columns else "pred_prob"
     dates = sorted(df["Date"].unique())
     rebalance_dates = set(dates[::HOLDING_PERIOD_DAYS])
     round_trip_cost = (2.0 * cost_bps_per_side) / 10_000.0
+    daily_rf = cash_rate_annual / float(TRADING_DAYS_PER_YEAR)
 
-    # Pivot daily close returns so we can evaluate daily mark-to-market vectorized curve
     price_pivot = df.pivot(index="Date", columns="Ticker", values="Close").sort_index().ffill()
     daily_rets = price_pivot.pct_change().fillna(0.0)
     weights = pd.DataFrame(0.0, index=price_pivot.index, columns=price_pivot.columns)
@@ -96,27 +111,48 @@ def run_vectorized_simulation(
             new_w = pd.Series(0.0, index=price_pivot.columns)
             vix_z = float(vix_by_date.loc[dt])
 
+            qual_longs = day_slice[day_slice["pred_prob"] >= threshold]
+            breadth_ok = len(qual_longs) >= kill_switch_min_breadth
+
             if strategy_id == "prob_topk_momentum":
-                elig = day_slice[day_slice["pred_prob"] >= threshold].nlargest(TOP_K_POSITIONS, "pred_prob")
+                if allocation_mode == "ranked":
+                    elig = day_slice.nlargest(TOP_K_POSITIONS, score_col) if breadth_ok else day_slice.iloc[0:0]
+                else:
+                    elig = qual_longs.nlargest(TOP_K_POSITIONS, score_col)
                 if not elig.empty:
-                    # Institutional single-stock weight cap: max 1/TOP_K per ticker (excess stays in cash)
-                    w_val = 1.0 / TOP_K_POSITIONS
+                    w_val = 1.0 / float(TOP_K_POSITIONS)
                     new_w.loc[elig["Ticker"].values] = w_val
 
             elif strategy_id == "vol_filtered_risk_managed":
-                elig = day_slice[day_slice["pred_prob"] >= threshold].nlargest(MAX_CONCURRENT_POSITIONS, "pred_prob")
-                # Breadth gate: require >= 3 confirming NSE signals before deploying capital
-                if len(elig) >= 3:
+                if allocation_mode == "ranked":
+                    elig = day_slice.nlargest(MAX_CONCURRENT_POSITIONS, score_col) if breadth_ok else day_slice.iloc[0:0]
+                else:
+                    elig = qual_longs.nlargest(MAX_CONCURRENT_POSITIONS, score_col)
+                    if len(elig) < kill_switch_min_breadth:
+                        elig = elig.iloc[0:0]
+                if not elig.empty:
                     inv_vol = 1.0 / elig["realized_vol_20d"].clip(lower=0.10)
                     raw_w = inv_vol / inv_vol.sum()
-                    # Scale total exposure by fill ratio (len(elig)/MAX_CONCURRENT_POSITIONS) and VIX stress gate
                     fill_ratio = len(elig) / float(MAX_CONCURRENT_POSITIONS)
                     vix_scale = VIX_STRESS_SCALE if vix_z > VIX_STRESS_ZSCORE else 1.0
                     new_w.loc[elig["Ticker"].values] = (raw_w * fill_ratio * vix_scale).values
 
             elif strategy_id == "relative_strength_long_short":
-                longs = day_slice[day_slice["pred_prob"] >= threshold].nlargest(LONG_SHORT_TOP_K, "pred_prob")
-                shorts = day_slice[day_slice["pred_prob"] <= (1.0 - threshold)].nsmallest(LONG_SHORT_BOTTOM_K, "pred_prob")
+                if allocation_mode == "ranked":
+                    if breadth_ok:
+                        longs = day_slice.nlargest(LONG_SHORT_TOP_K, score_col)
+                        shorts = day_slice[~day_slice["Ticker"].isin(longs["Ticker"])].nsmallest(
+                            LONG_SHORT_BOTTOM_K, score_col
+                        )
+                    else:
+                        longs = day_slice.iloc[0:0]
+                        shorts = day_slice.iloc[0:0]
+                else:
+                    longs = qual_longs.nlargest(LONG_SHORT_TOP_K, score_col)
+                    shorts = day_slice[
+                        (day_slice["pred_prob"] <= (1.0 - threshold))
+                        & (~day_slice["Ticker"].isin(longs["Ticker"]))
+                    ].nsmallest(LONG_SHORT_BOTTOM_K, score_col)
                 if len(longs) >= 2:
                     new_w.loc[longs["Ticker"].values] = 0.5 / LONG_SHORT_TOP_K
                 if len(shorts) >= 2:
@@ -129,14 +165,26 @@ def run_vectorized_simulation(
 
         weights.loc[dt] = current_w
 
-    # Shift weights by 1 day so signals observed at close[t] earn returns starting day t+1 (ZERO look-ahead!)
     lagged_weights = weights.shift(1).fillna(0.0)
     gross_daily_ret = (lagged_weights * daily_rets).sum(axis=1)
+    invested_frac = lagged_weights.abs().sum(axis=1).clip(upper=1.0)
+    idle_cash_ret = (1.0 - invested_frac) * daily_rf
     cost_daily = turnover_series.shift(1).fillna(0.0) * round_trip_cost
-    net_daily_ret = gross_daily_ret - cost_daily
+    net_daily_ret = gross_daily_ret + idle_cash_ret - cost_daily
+    net_daily_ret.iloc[0] = 0.0
 
     equity = initial_capital * (1.0 + net_daily_ret).cumprod()
-    metrics = compute_equity_metrics(equity)
+    prev_eq = equity.shift(1).fillna(initial_capital)
+    cost_daily_applied = cost_daily.copy()
+    cost_daily_applied.iloc[0] = 0.0
+    total_cost_paid_inr = float((prev_eq * cost_daily_applied).sum())
+    metrics = compute_equity_metrics(
+        equity,
+        benchmark_equity=benchmark_equity,
+        gross_cagr_pct=gross_cagr_pct,
+        total_cost_paid_inr=total_cost_paid_inr,
+        risk_free_rate_annual=cash_rate_annual,
+    )
     active_days = net_daily_ret[lagged_weights.abs().sum(axis=1) > 1e-6]
     if len(active_days) > 0:
         metrics["win_rate_pct"] = round(float((active_days > 0.0).mean()) * 100.0, 2)
@@ -148,37 +196,246 @@ def run_vectorized_simulation(
     }
 
 
+def _run_timing_rule_simulation(
+    test_pred_df: pd.DataFrame,
+    initial_capital: float = INITIAL_CAPITAL_INR,
+    cost_bps_per_side: float = TRANSACTION_COST_BPS_PER_SIDE,
+    cash_rate_annual: float = INDIA_RISK_FREE_RATE,
+    use_vix_filter: bool = True,
+    benchmark_equity: pd.Series | None = None,
+    gross_cagr_pct: float | None = None,
+) -> dict[str, Any]:
+    """Rule-only (zero-ML) timing benchmark trading the Nifty 50 proxy with identical cash leg & costs.
+
+    Regime rules (observed on Close[t], identical to ML Vol-Filtered filter):
+    - If `nifty_sma50_ratio >= 0.0` (uptrend): target 100% gross allocation when
+      `india_vix_regime_z <= VIX_STRESS_ZSCORE`, else 50% (VIX stress scale).
+    - If `nifty_sma50_ratio < 0.0`: sit 100% in idle T-bill cash earning 6.5% annualized.
+    Rebalanced on the same 5-trading-day cadence; pays 15 bps/side ONLY on traded notional deltas.
+    """
+    bm_df = (
+        test_pred_df.groupby("Date")[["nifty_close", "nifty_sma50_ratio", "india_vix_regime_z"]]
+        .first()
+        .sort_index()
+        .ffill()
+    )
+    dates = list(bm_df.index)
+    cost_rate = cost_bps_per_side / 10_000.0
+    daily_rf = cash_rate_annual / float(TRADING_DAYS_PER_YEAR)
+
+    cash: float = float(initial_capital)
+    shares_held: float = 0.0
+    entry_cost_open: float = 0.0
+    cum_interest: float = 0.0
+    cum_realized_pnl: float = 0.0
+    cum_cost_paid_inr: float = 0.0
+    max_recon_err: float = 0.0
+
+    equity_records: list[tuple[pd.Timestamp, float, float, float]] = []
+    trade_log: list[dict[str, Any]] = []
+    current_entry_date: pd.Timestamp | None = None
+    current_entry_px: float = 0.0
+
+    for day_idx, dt in enumerate(dates):
+        px = float(bm_df.loc[dt, "nifty_close"])
+        sma_ratio = float(bm_df.loc[dt, "nifty_sma50_ratio"])
+        vix_z = float(bm_df.loc[dt, "india_vix_regime_z"])
+
+        if day_idx >= 1 and cash > 0.0 and daily_rf > 0.0:
+            interest = cash * daily_rf
+            cash += interest
+            cum_interest += interest
+
+        mtm = shares_held * px
+        total_equity = cash + mtm
+
+        # Rebalance on same 5-day cadence (or flatten on final bar)
+        if day_idx == len(dates) - 1 and shares_held > 1e-9:
+            sell_notional = shares_held * px
+            exit_cost = sell_notional * cost_rate
+            gross_pnl = shares_held * (px - current_entry_px)
+            net_pnl = gross_pnl - entry_cost_open - exit_cost
+            cash += sell_notional - exit_cost
+            cum_realized_pnl += net_pnl
+            cum_cost_paid_inr += exit_cost
+            trade_log.append(
+                {
+                    "entry_date": current_entry_date.strftime("%Y-%m-%d") if current_entry_date else dt.strftime("%Y-%m-%d"),
+                    "exit_date": dt.strftime("%Y-%m-%d"),
+                    "Ticker": "^NSEI",
+                    "Sector": "Index",
+                    "side": "LONG",
+                    "entry_prob": 1.0,
+                    "entry_price": round(current_entry_px, 2),
+                    "exit_price": round(px, 2),
+                    "notional_inr": round(shares_held * current_entry_px, 2),
+                    "pnl_inr": round(net_pnl, 2),
+                    "net_return": round(net_pnl / max(shares_held * current_entry_px, 1.0), 6),
+                    "bars_held": 5,
+                    "exit_reason": "final_bar",
+                }
+            )
+            shares_held = 0.0
+            entry_cost_open = 0.0
+        elif day_idx < len(dates) - 1 and (day_idx % HOLDING_PERIOD_DAYS == 0):
+            if sma_ratio >= 0.0:
+                target_w = VIX_STRESS_SCALE if (use_vix_filter and vix_z > VIX_STRESS_ZSCORE) else 1.0
+            else:
+                target_w = 0.0
+
+            target_notional = (total_equity * 0.995) * target_w
+            delta = target_notional - mtm
+            if abs(delta) > 1000.0:
+                if delta > 0.0:
+                    buy_notional = min(delta, cash / (1.0 + cost_rate))
+                    cost = buy_notional * cost_rate
+                    if buy_notional > 1000.0:
+                        if shares_held <= 1e-9:
+                            current_entry_date = dt
+                            current_entry_px = px
+                        else:
+                            # Volume-weighted average cost basis
+                            old_cost_basis = shares_held * current_entry_px
+                            current_entry_px = (old_cost_basis + buy_notional) / (shares_held + buy_notional / px)
+                        shares_held += buy_notional / px
+                        entry_cost_open += cost
+                        cum_cost_paid_inr += cost
+                        cash -= buy_notional + cost
+                else:
+                    sell_notional = min(-delta, mtm)
+                    sell_frac = sell_notional / max(mtm, 1e-9)
+                    sell_shares = shares_held * sell_frac
+                    alloc_entry_cost = entry_cost_open * sell_frac
+                    exit_cost = sell_notional * cost_rate
+                    gross_pnl = sell_shares * (px - current_entry_px)
+                    net_pnl = gross_pnl - alloc_entry_cost - exit_cost
+                    cash += sell_notional - exit_cost
+                    cum_realized_pnl += net_pnl
+                    cum_cost_paid_inr += exit_cost
+                    shares_held -= sell_shares
+                    entry_cost_open -= alloc_entry_cost
+                    trade_log.append(
+                        {
+                            "entry_date": current_entry_date.strftime("%Y-%m-%d") if current_entry_date else dt.strftime("%Y-%m-%d"),
+                            "exit_date": dt.strftime("%Y-%m-%d"),
+                            "Ticker": "^NSEI",
+                            "Sector": "Index",
+                            "side": "LONG",
+                            "entry_prob": 1.0,
+                            "entry_price": round(current_entry_px, 2),
+                            "exit_price": round(px, 2),
+                            "notional_inr": round(sell_shares * current_entry_px, 2),
+                            "pnl_inr": round(net_pnl, 2),
+                            "net_return": round(net_pnl / max(sell_shares * current_entry_px, 1.0), 6),
+                            "bars_held": HOLDING_PERIOD_DAYS,
+                            "exit_reason": "regime_trim",
+                        }
+                    )
+                    if shares_held <= 1e-9:
+                        shares_held = 0.0
+                        entry_cost_open = 0.0
+
+        eod_open_val = shares_held * px
+        eod_equity = cash + eod_open_val
+        unrealized_net = (shares_held * (px - current_entry_px) - entry_cost_open) if shares_held > 1e-9 else 0.0
+        expected_eq = initial_capital + cum_interest + cum_realized_pnl + unrealized_net
+        recon_err = abs(eod_equity - expected_eq)
+        if recon_err > max_recon_err:
+            max_recon_err = recon_err
+
+        active_slots = (eod_open_val / max(eod_equity, 1.0)) * MAX_CONCURRENT_POSITIONS
+        equity_records.append((dt, eod_equity, active_slots, (eod_open_val / max(eod_equity, 1.0)) * 100.0))
+
+    eq_df = pd.DataFrame(
+        equity_records,
+        columns=["Date", "equity_inr", "open_positions", "gross_exposure_pct"],
+    ).set_index("Date")
+    trades_df = pd.DataFrame(trade_log)
+    metrics = compute_equity_metrics(
+        eq_df["equity_inr"],
+        trades_df,
+        benchmark_equity=benchmark_equity,
+        gross_cagr_pct=gross_cagr_pct,
+        total_cost_paid_inr=cum_cost_paid_inr,
+        risk_free_rate_annual=cash_rate_annual,
+    )
+    metrics["avg_open_positions"] = round(float(eq_df["open_positions"].mean()), 2)
+    metrics["avg_gross_exposure_pct"] = round(float(eq_df["gross_exposure_pct"].mean()), 2)
+    metrics["cash_interest_inr"] = round(cum_interest, 2)
+    metrics["final_cash_inr"] = round(cash, 2)
+    metrics["max_reconciliation_err_inr"] = round(max_recon_err, 6)
+
+    return {
+        "mode": "exact_capital",
+        "strategy_id": "timing_rule_nifty50",
+        "equity_curve": eq_df["equity_inr"],
+        "open_positions_series": eq_df["open_positions"],
+        "trades_df": trades_df,
+        "metrics": metrics,
+    }
+
+
 def run_exact_capital_simulation(
     test_pred_df: pd.DataFrame,
     strategy_id: str,
-    threshold: float,
+    threshold: float = KILL_SWITCH_PROB_FLOOR,
     initial_capital: float = INITIAL_CAPITAL_INR,
     cost_bps_per_side: float = TRANSACTION_COST_BPS_PER_SIDE,
     max_positions: int = MAX_CONCURRENT_POSITIONS,
     stop_loss_pct: float | None = STOP_LOSS_PCT,
     use_vix_filter: bool = True,
+    allocation_mode: Literal["ranked", "threshold"] = "ranked",
+    cash_rate_annual: float = INDIA_RISK_FREE_RATE,
+    kill_switch_min_breadth: int = KILL_SWITCH_MIN_BREADTH,
+    random_seed: int | None = None,
+    record_trades: bool = True,
+    benchmark_equity: pd.Series | None = None,
+    gross_cagr_pct: float | None = None,
+    _day_slices: tuple[list[pd.Timestamp], dict[pd.Timestamp, pd.DataFrame]] | None = None,
 ) -> dict[str, Any]:
-    """Exact day-by-day capital-aware portfolio simulation with cash reinvestment and transaction costs.
+    """Exact day-by-day capital-aware portfolio simulation with 6.5% T-bill cash leg.
 
-    Execution rules (zero look-ahead):
-    - Signals observed on Close[t] enter at Close[t] (with 15 bps/side slippage + STT) and accrue
-      P&L starting from t+1 through t + HOLDING_PERIOD_DAYS.
-    - Fixed-slot risk sizing: each position is capped at 1 / max_positions of portfolio equity,
-      leaving unallocated capital safely in cash when fewer than max_positions pass the threshold.
-    - Stop-loss (when enabled) checks daily Low/High against entry price during holding window.
-    - Proceeds + P&L minus exit cost are returned to cash and reinvested on subsequent rebalance days.
+    Accounting guarantees:
+    - Idle cash earns `cash_rate_annual / 252` daily at the start of every trading day t >= 1.
+    - Every entry debits `alloc + entry_cost` from `cash`; every exit credits
+      `notional + gross_pnl - exit_cost` back to `cash`.
+    - Step-by-step balance conservation `cash + open_mtm == initial + interest + realized + unrealized - open_entry_cost`
+      is checked and exposed in `metrics["max_reconciliation_err_inr"]` (asserted <= 0.01 INR).
     """
-    df = test_pred_df.sort_values(["Date", "Ticker"]).copy()
-    dates = sorted(df["Date"].unique())
-    cost_rate = cost_bps_per_side / 10_000.0
+    if strategy_id == "timing_rule_nifty50":
+        return _run_timing_rule_simulation(
+            test_pred_df=test_pred_df,
+            initial_capital=initial_capital,
+            cost_bps_per_side=cost_bps_per_side,
+            cash_rate_annual=cash_rate_annual,
+            use_vix_filter=use_vix_filter,
+            benchmark_equity=benchmark_equity,
+            gross_cagr_pct=gross_cagr_pct,
+        )
 
-    # Pre-index daily market data for fast O(1) lookups
-    by_date: dict[pd.Timestamp, pd.DataFrame] = {dt: grp for dt, grp in df.groupby("Date")}
+    cost_rate = cost_bps_per_side / 10_000.0
+    daily_rf = cash_rate_annual / float(TRADING_DAYS_PER_YEAR)
+    rng = np.random.default_rng(random_seed) if random_seed is not None else None
+
+    # Pre-index per-date market records for fast exact simulation + Monte Carlo
+    if _day_slices is not None:
+        dates, by_date = _day_slices
+        score_col = "rank_score" if "rank_score" in test_pred_df.columns else "pred_prob"
+    else:
+        df = test_pred_df.sort_values(["Date", "Ticker"]).copy()
+        score_col = "rank_score" if "rank_score" in df.columns else "pred_prob"
+        dates = sorted(df["Date"].unique())
+        by_date = {dt: grp for dt, grp in df.groupby("Date")}
     last_known_price: dict[str, float] = {}
 
     cash: float = float(initial_capital)
     open_positions: list[OpenPosition] = []
-    equity_records: list[tuple[pd.Timestamp, float, int]] = []
+    cum_cash_interest: float = 0.0
+    cum_realized_net_pnl: float = 0.0
+    cum_cost_paid_inr: float = 0.0
+    max_recon_err: float = 0.0
+
+    equity_records: list[tuple[pd.Timestamp, float, int, float]] = []
     trade_log: list[dict[str, Any]] = []
 
     for day_idx, dt in enumerate(dates):
@@ -187,6 +444,12 @@ def run_exact_capital_simulation(
         low_lookup = dict(zip(day_df["Ticker"], day_df["Low"]))
         high_lookup = dict(zip(day_df["Ticker"], day_df["High"]))
         last_known_price.update(price_lookup)
+
+        # 0. Accrue overnight/daily T-bill interest on idle cash from day t-1 to t
+        if day_idx >= 1 and cash > 0.0 and daily_rf > 0.0:
+            interest_today = cash * daily_rf
+            cash += interest_today
+            cum_cash_interest += interest_today
 
         # 1. Age existing positions & check stop-loss or holding-period expiry
         still_open: list[OpenPosition] = []
@@ -213,30 +476,32 @@ def run_exact_capital_simulation(
 
             if exit_price is not None:
                 gross_ret = pos.side * (exit_price / pos.entry_price - 1.0)
-                exit_notional = pos.notional_inr * (1.0 + gross_ret)
+                gross_pnl = pos.notional_inr * gross_ret
+                exit_notional = pos.notional_inr + gross_pnl
                 exit_cost = abs(exit_notional) * cost_rate
-                entry_cost = pos.notional_inr * cost_rate
-                net_pnl = (exit_notional - pos.notional_inr) - exit_cost - entry_cost
-                cash += pos.notional_inr + (exit_notional - pos.notional_inr) - exit_cost
-                net_ret = net_pnl / pos.notional_inr
+                net_pnl = gross_pnl - pos.entry_cost_inr - exit_cost
+                cash += exit_notional - exit_cost
+                cum_realized_net_pnl += net_pnl
+                cum_cost_paid_inr += exit_cost
 
-                trade_log.append(
-                    {
-                        "entry_date": pos.entry_date.strftime("%Y-%m-%d"),
-                        "exit_date": dt.strftime("%Y-%m-%d"),
-                        "Ticker": pos.ticker,
-                        "Sector": pos.sector,
-                        "side": "LONG" if pos.side == 1 else "SHORT",
-                        "entry_prob": round(pos.entry_prob, 4),
-                        "entry_price": round(pos.entry_price, 2),
-                        "exit_price": round(exit_price, 2),
-                        "notional_inr": round(pos.notional_inr, 2),
-                        "pnl_inr": round(net_pnl, 2),
-                        "net_return": round(net_ret, 6),
-                        "bars_held": pos.bars_held,
-                        "exit_reason": exit_reason,
-                    }
-                )
+                if record_trades:
+                    trade_log.append(
+                        {
+                            "entry_date": pos.entry_date.strftime("%Y-%m-%d"),
+                            "exit_date": dt.strftime("%Y-%m-%d"),
+                            "Ticker": pos.ticker,
+                            "Sector": pos.sector,
+                            "side": "LONG" if pos.side == 1 else "SHORT",
+                            "entry_prob": round(pos.entry_prob, 4),
+                            "entry_price": round(pos.entry_price, 2),
+                            "exit_price": round(exit_price, 2),
+                            "notional_inr": round(pos.notional_inr, 2),
+                            "pnl_inr": round(net_pnl, 2),
+                            "net_return": round(net_pnl / pos.notional_inr, 6),
+                            "bars_held": pos.bars_held,
+                            "exit_reason": exit_reason,
+                        }
+                    )
             else:
                 still_open.append(pos)
 
@@ -246,8 +511,7 @@ def run_exact_capital_simulation(
         open_mtm_value = 0.0
         for pos in open_positions:
             px = price_lookup.get(pos.ticker, last_known_price.get(pos.ticker, pos.entry_price))
-            unrealized = pos.notional_inr * pos.side * (px / pos.entry_price - 1.0)
-            open_mtm_value += pos.notional_inr + unrealized
+            open_mtm_value += pos.notional_inr * (1.0 + pos.side * (px / pos.entry_price - 1.0))
         total_equity = cash + open_mtm_value
 
         # 3. Enter new positions on rebalance cadence
@@ -256,23 +520,45 @@ def run_exact_capital_simulation(
             slots_available = max(0, max_positions - len(open_positions))
             vix_z = float(day_df["india_vix_regime_z"].iloc[0])
 
+            unheld = day_df[~day_df["Ticker"].isin(held_tickers)]
+            qual_longs = unheld[unheld["pred_prob"] >= threshold]
+            breadth_ok = len(qual_longs) >= kill_switch_min_breadth
+
+            def _select_pool(pool_df: pd.DataFrame, k: int, ascending: bool = False) -> pd.DataFrame:
+                if pool_df.empty or k <= 0:
+                    return pool_df.iloc[0:0]
+                if rng is not None and len(pool_df) > k:
+                    idx_pick = rng.choice(len(pool_df), size=k, replace=False)
+                    return pool_df.iloc[idx_pick]
+                return pool_df.nsmallest(k, score_col) if ascending else pool_df.nlargest(k, score_col)
+
             candidates: list[tuple[pd.Series, int, float]] = []
             if strategy_id == "prob_topk_momentum" and slots_available > 0:
-                elig = day_df[
-                    (day_df["pred_prob"] >= threshold) & (~day_df["Ticker"].isin(held_tickers))
-                ].nlargest(slots_available, "pred_prob")
+                if allocation_mode == "ranked":
+                    # Kill-switch gate uses probability floor; slot selection picks Top-K ranked (or Monte Carlo sample among qualifying)
+                    if breadth_ok:
+                        source_pool = qual_longs if rng is not None and len(qual_longs) > slots_available else unheld
+                        elig = _select_pool(source_pool, slots_available, ascending=False)
+                    else:
+                        elig = unheld.iloc[0:0]
+                else:
+                    elig = _select_pool(qual_longs, slots_available, ascending=False)
                 if not elig.empty:
-                    # Institutional fixed-slot cap: each position gets at most 1 / max_positions
                     w = 1.0 / float(max_positions)
                     for _, row in elig.iterrows():
                         candidates.append((row, 1, w))
 
             elif strategy_id == "vol_filtered_risk_managed" and slots_available > 0:
-                elig = day_df[
-                    (day_df["pred_prob"] >= threshold) & (~day_df["Ticker"].isin(held_tickers))
-                ].nlargest(slots_available, "pred_prob")
-                # Breadth confirmation: avoid concentrated single-stock falling-knife bets
-                if len(elig) >= 3:
+                if allocation_mode == "ranked":
+                    if breadth_ok:
+                        source_pool = qual_longs if rng is not None and len(qual_longs) > slots_available else unheld
+                        elig = _select_pool(source_pool, slots_available, ascending=False)
+                    else:
+                        elig = unheld.iloc[0:0]
+                else:
+                    elig = _select_pool(qual_longs, slots_available, ascending=False) if breadth_ok else unheld.iloc[0:0]
+
+                if len(elig) >= min(kill_switch_min_breadth, slots_available) and not elig.empty:
                     inv_vol = 1.0 / elig["realized_vol_20d"].clip(lower=0.10)
                     raw_w = inv_vol / inv_vol.sum()
                     fill_ratio = len(elig) / float(max_positions)
@@ -282,14 +568,23 @@ def run_exact_capital_simulation(
 
             elif strategy_id == "relative_strength_long_short" and slots_available >= 2:
                 half_slots = min(LONG_SHORT_TOP_K, slots_available // 2)
-                longs = day_df[
-                    (day_df["pred_prob"] >= threshold) & (~day_df["Ticker"].isin(held_tickers))
-                ].nlargest(half_slots, "pred_prob")
-                shorts = day_df[
-                    (day_df["pred_prob"] <= (1.0 - threshold))
-                    & (~day_df["Ticker"].isin(held_tickers))
-                    & (~day_df["Ticker"].isin(longs["Ticker"]))
-                ].nsmallest(half_slots, "pred_prob")
+                if allocation_mode == "ranked":
+                    if breadth_ok:
+                        long_pool = qual_longs if rng is not None and len(qual_longs) > half_slots else unheld
+                        longs = _select_pool(long_pool, half_slots, ascending=False)
+                        rem = unheld[~unheld["Ticker"].isin(longs["Ticker"])]
+                        qual_shorts = rem[rem["pred_prob"] <= (1.0 - threshold)]
+                        short_pool = qual_shorts if rng is not None and len(qual_shorts) > half_slots else rem
+                        shorts = _select_pool(short_pool, half_slots, ascending=True)
+                    else:
+                        longs = unheld.iloc[0:0]
+                        shorts = unheld.iloc[0:0]
+                else:
+                    longs = _select_pool(qual_longs, half_slots, ascending=False)
+                    rem = unheld[~unheld["Ticker"].isin(longs["Ticker"])]
+                    qual_shorts = rem[rem["pred_prob"] <= (1.0 - threshold)]
+                    shorts = _select_pool(qual_shorts, half_slots, ascending=True)
+
                 if len(longs) >= 2:
                     w_l = 0.5 / float(LONG_SHORT_TOP_K)
                     for _, row in longs.iterrows():
@@ -299,13 +594,8 @@ def run_exact_capital_simulation(
                     for _, row in shorts.iterrows():
                         candidates.append((row, -1, w_s))
 
-            # Allocate strictly out of total equity capped by available cash
             deployable_base = min(total_equity * 0.995, cash * 0.995)
-            eff_stop = (
-                stop_loss_pct
-                if strategy_id == "vol_filtered_risk_managed"
-                else None
-            )
+            eff_stop = stop_loss_pct if strategy_id == "vol_filtered_risk_managed" else None
             for row, side, weight in candidates:
                 alloc = deployable_base * weight
                 entry_cost = alloc * cost_rate
@@ -313,6 +603,7 @@ def run_exact_capital_simulation(
                     continue
                 px = float(row["Close"])
                 cash -= alloc + entry_cost
+                cum_cost_paid_inr += entry_cost
                 open_positions.append(
                     OpenPosition(
                         ticker=str(row["Ticker"]),
@@ -322,23 +613,51 @@ def run_exact_capital_simulation(
                         entry_price=px,
                         notional_inr=alloc,
                         shares=alloc / px,
+                        entry_cost_inr=entry_cost,
                         bars_held=0,
                         stop_loss_pct=eff_stop,
                         entry_prob=float(row["pred_prob"]),
                     )
                 )
 
-        # Recompute end-of-day mark-to-market equity
+        # 4. Recompute end-of-day equity and verify step-by-step accounting conservation
         eod_open_val = 0.0
+        eod_unrealized_net = 0.0
+        eod_notional_sum = 0.0
         for pos in open_positions:
             px = price_lookup.get(pos.ticker, last_known_price.get(pos.ticker, pos.entry_price))
-            eod_open_val += pos.notional_inr * (1.0 + pos.side * (px / pos.entry_price - 1.0))
-        equity_records.append((dt, cash + eod_open_val, len(open_positions)))
+            unrealized = pos.notional_inr * pos.side * (px / pos.entry_price - 1.0)
+            eod_open_val += pos.notional_inr + unrealized
+            eod_unrealized_net += unrealized - pos.entry_cost_inr
+            eod_notional_sum += pos.notional_inr
 
-    eq_df = pd.DataFrame(equity_records, columns=["Date", "equity_inr", "open_positions"]).set_index("Date")
+        eod_equity = cash + eod_open_val
+        expected_equity = initial_capital + cum_cash_interest + cum_realized_net_pnl + eod_unrealized_net
+        recon_err = abs(eod_equity - expected_equity)
+        if recon_err > max_recon_err:
+            max_recon_err = recon_err
+
+        gross_exp_pct = (eod_notional_sum / max(eod_equity, 1.0)) * 100.0
+        equity_records.append((dt, eod_equity, len(open_positions), gross_exp_pct))
+
+    eq_df = pd.DataFrame(
+        equity_records,
+        columns=["Date", "equity_inr", "open_positions", "gross_exposure_pct"],
+    ).set_index("Date")
     trades_df = pd.DataFrame(trade_log)
-    metrics = compute_equity_metrics(eq_df["equity_inr"], trades_df)
+    metrics = compute_equity_metrics(
+        eq_df["equity_inr"],
+        trades_df if record_trades else None,
+        benchmark_equity=benchmark_equity,
+        gross_cagr_pct=gross_cagr_pct,
+        total_cost_paid_inr=cum_cost_paid_inr,
+        risk_free_rate_annual=cash_rate_annual,
+    )
     metrics["avg_open_positions"] = round(float(eq_df["open_positions"].mean()), 2)
+    metrics["avg_gross_exposure_pct"] = round(float(eq_df["gross_exposure_pct"].mean()), 2)
+    metrics["cash_interest_inr"] = round(cum_cash_interest, 2)
+    metrics["final_cash_inr"] = round(cash, 2)
+    metrics["max_reconciliation_err_inr"] = round(max_recon_err, 6)
 
     return {
         "mode": "exact_capital",
@@ -350,41 +669,153 @@ def run_exact_capital_simulation(
     }
 
 
+def run_monte_carlo_slot_selection(
+    test_pred_df: pd.DataFrame,
+    strategy_id: str,
+    threshold: float = KILL_SWITCH_PROB_FLOOR,
+    n_runs: int = MONTE_CARLO_RUNS,
+    base_seed: int = RANDOM_SEED,
+    allocation_mode: Literal["ranked", "threshold"] = "ranked",
+    benchmark_equity: pd.Series | None = None,
+    cost_bps_per_side: float = TRANSACTION_COST_BPS_PER_SIDE,
+    include_gross_cagr: bool = True,
+) -> dict[str, Any]:
+    """Run K=200 fixed-seed exact-capital draws randomizing excess qualifying daily signals."""
+    bm_eq = benchmark_equity if benchmark_equity is not None else build_benchmark_equity(test_pred_df)
+    bm_final_eq = float(bm_eq.iloc[-1])
+
+    df_sorted = test_pred_df.sort_values(["Date", "Ticker"]).copy()
+    precomputed_slices = (
+        sorted(df_sorted["Date"].unique()),
+        {dt: grp for dt, grp in df_sorted.groupby("Date")},
+    )
+
+    cagrs: list[float] = []
+    gross_cagrs: list[float] = []
+    costs_inr: list[float] = []
+    sharpes: list[float] = []
+    max_dds: list[float] = []
+    final_equities: list[float] = []
+    irs: list[float] = []
+    alphas: list[float] = []
+    t_stats: list[float] = []
+    p_vals: list[float] = []
+
+    for run_idx in range(n_runs):
+        seed = base_seed + run_idx
+        res = run_exact_capital_simulation(
+            test_pred_df=df_sorted,
+            strategy_id=strategy_id,
+            threshold=threshold,
+            cost_bps_per_side=cost_bps_per_side,
+            allocation_mode=allocation_mode,
+            random_seed=seed,
+            record_trades=False,
+            benchmark_equity=bm_eq,
+            _day_slices=precomputed_slices,
+        )
+        m = res["metrics"]
+        cagrs.append(float(m["cagr_pct"]))
+        sharpes.append(float(m["sharpe_ratio"]))
+        max_dds.append(float(m["max_drawdown_pct"]))
+        final_equities.append(float(m["final_equity_inr"]))
+        if m.get("total_cost_paid_inr") is not None:
+            costs_inr.append(float(m["total_cost_paid_inr"]))
+
+        if include_gross_cagr:
+            if cost_bps_per_side == 0.0:
+                gross_cagrs.append(float(m["cagr_pct"]))
+            else:
+                gross_res = run_exact_capital_simulation(
+                    test_pred_df=df_sorted,
+                    strategy_id=strategy_id,
+                    threshold=threshold,
+                    cost_bps_per_side=0.0,
+                    allocation_mode=allocation_mode,
+                    random_seed=seed,
+                    record_trades=False,
+                    _day_slices=precomputed_slices,
+                )
+                gross_cagrs.append(float(gross_res["metrics"]["cagr_pct"]))
+
+        if m.get("information_ratio") is not None and np.isfinite(m["information_ratio"]):
+            irs.append(float(m["information_ratio"]))
+        if m.get("alpha_ann_pct") is not None and np.isfinite(m["alpha_ann_pct"]):
+            alphas.append(float(m["alpha_ann_pct"]))
+        if m.get("alpha_t_stat") is not None and np.isfinite(m["alpha_t_stat"]):
+            t_stats.append(float(m["alpha_t_stat"]))
+        if m.get("alpha_p_value") is not None and np.isfinite(m["alpha_p_value"]):
+            p_vals.append(float(m["alpha_p_value"]))
+
+    beat_count = sum(1 for eq in final_equities if eq > bm_final_eq)
+    median_p_val = round(float(np.percentile(p_vals, 50)), 4) if p_vals else None
+
+    return {
+        "runs": n_runs,
+        "seed_start": base_seed,
+        "cagr_p05_pct": round(float(np.percentile(cagrs, 5)), 2),
+        "cagr_median_pct": round(float(np.percentile(cagrs, 50)), 2),
+        "cagr_p95_pct": round(float(np.percentile(cagrs, 95)), 2),
+        "gross_cagr_median_pct": round(float(np.percentile(gross_cagrs, 50)), 2) if gross_cagrs else None,
+        "total_cost_paid_median_inr": round(float(np.percentile(costs_inr, 50)), 2) if costs_inr else None,
+        "sharpe_p05": round(float(np.percentile(sharpes, 5)), 3),
+        "sharpe_median": round(float(np.percentile(sharpes, 50)), 3),
+        "sharpe_p95": round(float(np.percentile(sharpes, 95)), 3),
+        "max_dd_median_pct": round(float(np.percentile(max_dds, 50)), 2),
+        "final_equity_median_inr": round(float(np.percentile(final_equities, 50)), 2),
+        "information_ratio_p05": round(float(np.percentile(irs, 5)), 3) if irs else None,
+        "information_ratio_median": round(float(np.percentile(irs, 50)), 3) if irs else None,
+        "information_ratio_p95": round(float(np.percentile(irs, 95)), 3) if irs else None,
+        "alpha_ann_median_pct": round(float(np.percentile(alphas, 50)), 2) if alphas else None,
+        "alpha_t_stat_median": round(float(np.percentile(t_stats, 50)), 3) if t_stats else None,
+        "alpha_p_value_median": median_p_val,
+        "alpha_significant_5pct": bool(median_p_val < 0.05) if median_p_val is not None else None,
+        "benchmark_final_equity_inr": round(bm_final_eq, 2),
+        "benchmark_beating_prob": round(float(beat_count / max(len(final_equities), 1)), 4),
+    }
+
+
 def run_all_strategies(
     test_pred_df: pd.DataFrame,
-    threshold: float,
+    threshold: float = KILL_SWITCH_PROB_FLOOR,
+    wf_test_pred_df: pd.DataFrame | None = None,
+    run_monte_carlo: bool = True,
+    save_artifacts: bool = True,
 ) -> dict[str, Any]:
-    """Run vectorized and exact capital simulations for all 3 strategies plus Nifty 50 benchmark."""
+    """Run exact capital (ranked + legacy threshold ablation), walk-forward, timing baseline, and Monte Carlo."""
     ensure_directories()
     benchmark_eq = build_benchmark_equity(test_pred_df)
-    benchmark_metrics = compute_equity_metrics(benchmark_eq)
+    benchmark_metrics = compute_equity_metrics(
+        benchmark_eq,
+        benchmark_equity=benchmark_eq,
+        total_cost_paid_inr=0.0,
+    )
 
-    strategy_defs = [
+    ml_strategy_defs = [
         {
             "id": "prob_topk_momentum",
             "name": "Probability Top-K Momentum",
             "description": (
-                f"Equal-weighted long portfolio of up to {TOP_K_POSITIONS} NSE stocks with "
-                f"predicted 5-day upside probability >= {threshold:.2f}, rebalanced every 5 trading days "
-                f"with {TRANSACTION_COST_BPS_PER_SIDE:.0f} bps/side transaction cost."
+                f"Equal-slot long portfolio of Top-{TOP_K_POSITIONS} daily ranked stocks "
+                f"(active when >= {KILL_SWITCH_MIN_BREADTH} stocks clear P >= {KILL_SWITCH_PROB_FLOOR:.2f}); "
+                f"idle cash earns {INDIA_RISK_FREE_RATE * 100:.1f}% T-bill yield."
             ),
         },
         {
             "id": "vol_filtered_risk_managed",
             "name": "Vol-Filtered Risk-Managed Long",
             "description": (
-                f"Inverse-volatility weighted long portfolio (max {MAX_CONCURRENT_POSITIONS} positions) "
-                f"combining probability >= {threshold:.2f}, -4.0% protective stop-loss, and India VIX "
-                f"regime exposure scaling (50% gross exposure when VIX z-score > {VIX_STRESS_ZSCORE})."
+                f"Inverse-volatility weighted Top-{MAX_CONCURRENT_POSITIONS} ranked portfolio with "
+                f"{KILL_SWITCH_MIN_BREADTH}-stock breadth kill-switch, -4.0% stop-loss, India VIX stress gate "
+                f"(0.5x when VIX z > {VIX_STRESS_ZSCORE}), and {INDIA_RISK_FREE_RATE * 100:.1f}% cash leg."
             ),
         },
         {
             "id": "relative_strength_long_short",
             "name": "Market-Neutral Long-Short",
             "description": (
-                f"Cross-sectional long top-{LONG_SHORT_TOP_K} (p >= {threshold:.2f}) vs short "
-                f"bottom-{LONG_SHORT_BOTTOM_K} (p <= {1.0 - threshold:.2f}) equal-notional spread "
-                f"targeting market-neutral NSE alpha."
+                f"Market-neutral Top-{LONG_SHORT_TOP_K} ranked long vs Bottom-{LONG_SHORT_BOTTOM_K} "
+                f"ranked short spread with {INDIA_RISK_FREE_RATE * 100:.1f}% T-bill yield on idle capital."
             ),
         },
     ]
@@ -393,10 +824,109 @@ def run_all_strategies(
     strategies_payload: dict[str, Any] = {}
     equity_curves_df = pd.DataFrame({"nifty50_benchmark": benchmark_eq})
 
-    for sdef in strategy_defs:
+    # Legacy strict-threshold ablation (for Before vs After slots/exposure & 6.5% cash attribution)
+    legacy_threshold_ablation: dict[str, Any] = {}
+
+    for sdef in ml_strategy_defs:
         sid = sdef["id"]
-        vec_res = run_vectorized_simulation(test_pred_df, sid, threshold)
-        cap_res = run_exact_capital_simulation(test_pred_df, sid, threshold)
+        # Main: Ranked + 6.5% cash leg (reusing same simulator at 0 bps for gross CAGR)
+        cap_gross_res = run_exact_capital_simulation(
+            test_pred_df,
+            strategy_id=sid,
+            threshold=KILL_SWITCH_PROB_FLOOR,
+            cost_bps_per_side=0.0,
+            allocation_mode="ranked",
+            cash_rate_annual=INDIA_RISK_FREE_RATE,
+            record_trades=False,
+        )
+        cap_res = run_exact_capital_simulation(
+            test_pred_df,
+            strategy_id=sid,
+            threshold=KILL_SWITCH_PROB_FLOOR,
+            allocation_mode="ranked",
+            cash_rate_annual=INDIA_RISK_FREE_RATE,
+            benchmark_equity=benchmark_eq,
+            gross_cagr_pct=cap_gross_res["metrics"]["cagr_pct"],
+        )
+        vec_gross_res = run_vectorized_simulation(
+            test_pred_df,
+            strategy_id=sid,
+            threshold=KILL_SWITCH_PROB_FLOOR,
+            cost_bps_per_side=0.0,
+            allocation_mode="ranked",
+            cash_rate_annual=INDIA_RISK_FREE_RATE,
+        )
+        vec_res = run_vectorized_simulation(
+            test_pred_df,
+            strategy_id=sid,
+            threshold=KILL_SWITCH_PROB_FLOOR,
+            allocation_mode="ranked",
+            cash_rate_annual=INDIA_RISK_FREE_RATE,
+            benchmark_equity=benchmark_eq,
+            gross_cagr_pct=vec_gross_res["metrics"]["cagr_pct"],
+        )
+        # Ablations (no cash leg / strict threshold) to quantify Items 2 & 3 exactly
+        ab_thresh_0cash = run_exact_capital_simulation(
+            test_pred_df,
+            strategy_id=sid,
+            threshold=threshold,
+            allocation_mode="threshold",
+            cash_rate_annual=0.0,
+            record_trades=False,
+            benchmark_equity=benchmark_eq,
+        )
+        ab_ranked_0cash = run_exact_capital_simulation(
+            test_pred_df,
+            strategy_id=sid,
+            threshold=KILL_SWITCH_PROB_FLOOR,
+            allocation_mode="ranked",
+            cash_rate_annual=0.0,
+            record_trades=False,
+            benchmark_equity=benchmark_eq,
+        )
+        legacy_threshold_ablation[sid] = {
+            "strict_threshold_no_cash": ab_thresh_0cash["metrics"],
+            "ranked_no_cash": ab_ranked_0cash["metrics"],
+            "ranked_with_tbill": cap_res["metrics"],
+        }
+
+        # Walk-forward side-by-side simulation
+        wf_cap_metrics: dict[str, Any] = {}
+        if wf_test_pred_df is not None and not wf_test_pred_df.empty:
+            wf_bm_eq = build_benchmark_equity(wf_test_pred_df)
+            wf_gross_res = run_exact_capital_simulation(
+                wf_test_pred_df,
+                strategy_id=sid,
+                threshold=KILL_SWITCH_PROB_FLOOR,
+                cost_bps_per_side=0.0,
+                allocation_mode="ranked",
+                cash_rate_annual=INDIA_RISK_FREE_RATE,
+                record_trades=False,
+            )
+            wf_cap_res = run_exact_capital_simulation(
+                wf_test_pred_df,
+                strategy_id=sid,
+                threshold=KILL_SWITCH_PROB_FLOOR,
+                allocation_mode="ranked",
+                cash_rate_annual=INDIA_RISK_FREE_RATE,
+                record_trades=False,
+                benchmark_equity=wf_bm_eq,
+                gross_cagr_pct=wf_gross_res["metrics"]["cagr_pct"],
+            )
+            wf_cap_metrics = wf_cap_res["metrics"]
+            equity_curves_df[f"{sid}_walkforward"] = wf_cap_res["equity_curve"]
+
+        # Monte Carlo (K=200)
+        mc_summary: dict[str, Any] = {}
+        if run_monte_carlo:
+            mc_summary = run_monte_carlo_slot_selection(
+                test_pred_df=test_pred_df,
+                strategy_id=sid,
+                threshold=KILL_SWITCH_PROB_FLOOR,
+                n_runs=MONTE_CARLO_RUNS,
+                allocation_mode="ranked",
+                benchmark_equity=benchmark_eq,
+            )
 
         equity_curves_df[f"{sid}_exact"] = cap_res["equity_curve"]
         equity_curves_df[f"{sid}_vectorized"] = vec_res["equity_curve"]
@@ -407,10 +937,28 @@ def run_all_strategies(
             "description": sdef["description"],
             "vectorized_metrics": vec_res["metrics"],
             "exact_metrics": cap_res["metrics"],
+            "walk_forward_metrics": wf_cap_metrics,
+            "monte_carlo": mc_summary,
+            "ablation": legacy_threshold_ablation[sid],
             "ticker_attribution": analyze_by_ticker(cap_res["trades_df"]),
-            "sector_attribution": analyze_by_sector(cap_res["trades_df"]),
-            "regime_attribution": analyze_by_regime(cap_res["equity_curve"], benchmark_eq, test_pred_df),
-            "monthly_returns": analyze_by_month(cap_res["equity_curve"], benchmark_eq),
+            "sector_attribution": analyze_by_sector(
+                cap_res["trades_df"],
+                test_pred_df=test_pred_df,
+                prob_floor=KILL_SWITCH_PROB_FLOOR,
+            ),
+            "regime_attribution": analyze_by_regime(
+                cap_res["equity_curve"],
+                benchmark_eq,
+                test_pred_df,
+                prob_floor=KILL_SWITCH_PROB_FLOOR,
+            ),
+            "monthly_returns": analyze_by_month(
+                cap_res["equity_curve"],
+                benchmark_eq,
+                trades_df=cap_res["trades_df"],
+                test_pred_df=test_pred_df,
+                prob_floor=KILL_SWITCH_PROB_FLOOR,
+            ),
             "sample_trades": cap_res["trades_df"].tail(40).to_dict(orient="records")
             if not cap_res["trades_df"].empty
             else [],
@@ -419,10 +967,18 @@ def run_all_strategies(
         comparison_rows.append(
             {
                 "strategy": sdef["name"],
-                "simulation_mode": "Exact Capital (INR 10L)",
+                "simulation_mode": "Static Exact (Ranked + 6.5% Cash)",
                 **cap_res["metrics"],
             }
         )
+        if wf_cap_metrics:
+            comparison_rows.append(
+                {
+                    "strategy": sdef["name"],
+                    "simulation_mode": "Walk-Forward (Ranked + 6.5% Cash)",
+                    **wf_cap_metrics,
+                }
+            )
         comparison_rows.append(
             {
                 "strategy": sdef["name"],
@@ -430,6 +986,53 @@ def run_all_strategies(
                 **vec_res["metrics"],
             }
         )
+
+    # No-ML Timing-Rule Nifty 50 Baseline
+    timing_gross_res = run_exact_capital_simulation(
+        test_pred_df,
+        strategy_id="timing_rule_nifty50",
+        cost_bps_per_side=0.0,
+        cash_rate_annual=INDIA_RISK_FREE_RATE,
+    )
+    timing_res = run_exact_capital_simulation(
+        test_pred_df,
+        strategy_id="timing_rule_nifty50",
+        cash_rate_annual=INDIA_RISK_FREE_RATE,
+        benchmark_equity=benchmark_eq,
+        gross_cagr_pct=timing_gross_res["metrics"]["cagr_pct"],
+    )
+    equity_curves_df["timing_rule_nifty50_exact"] = timing_res["equity_curve"]
+    strategies_payload["timing_rule_nifty50"] = {
+        "id": "timing_rule_nifty50",
+        "name": "Rule-Only Nifty 50 Timing (No ML)",
+        "description": (
+            f"Deterministic zero-ML trend + VIX baseline buying Nifty 50 proxy when Nifty >= SMA50 "
+            f"(50% size when VIX z > {VIX_STRESS_ZSCORE}) and holding 6.5% T-bill cash otherwise."
+        ),
+        "vectorized_metrics": timing_res["metrics"],
+        "exact_metrics": timing_res["metrics"],
+        "walk_forward_metrics": timing_res["metrics"],
+        "monte_carlo": {},
+        "ablation": {},
+        "ticker_attribution": analyze_by_ticker(timing_res["trades_df"]),
+        "sector_attribution": analyze_by_sector(timing_res["trades_df"]),
+        "regime_attribution": analyze_by_regime(timing_res["equity_curve"], benchmark_eq, test_pred_df),
+        "monthly_returns": analyze_by_month(
+            timing_res["equity_curve"],
+            benchmark_eq,
+            trades_df=timing_res["trades_df"],
+        ),
+        "sample_trades": timing_res["trades_df"].tail(40).to_dict(orient="records")
+        if not timing_res["trades_df"].empty
+        else [],
+    }
+    comparison_rows.append(
+        {
+            "strategy": "Rule-Only Nifty 50 Timing (No ML)",
+            "simulation_mode": "Exact Capital (6.5% Cash)",
+            **timing_res["metrics"],
+        }
+    )
 
     comparison_rows.append(
         {
@@ -440,27 +1043,25 @@ def run_all_strategies(
     )
 
     comp_df = pd.DataFrame(comparison_rows)
-    comp_df.to_csv(SIMULATIONS_DIR / "strategy_comparison.csv", index=False)
-    equity_curves_df.reset_index().to_csv(SIMULATIONS_DIR / "equity_curves.csv", index=False)
+    if save_artifacts:
+        comp_df.to_csv(SIMULATIONS_DIR / "strategy_comparison.csv", index=False)
+        equity_curves_df.reset_index().to_csv(SIMULATIONS_DIR / "equity_curves.csv", index=False)
 
-    # Identify primary featured strategy (highest exact-capital Sharpe ratio)
-    best_strat_id = max(
-        strategies_payload.keys(),
-        key=lambda sid: strategies_payload[sid]["exact_metrics"]["sharpe_ratio"],
-    )
+    # Identify best ML strategy by Exact-Capital Sharpe ratio
+    ml_keys = [s["id"] for s in ml_strategy_defs]
+    best_strat_id = max(ml_keys, key=lambda sid: strategies_payload[sid]["exact_metrics"]["sharpe_ratio"])
 
-    # Serialize equity curves cleanly for UI & reports
     curve_records = []
     for dt, row in equity_curves_df.iterrows():
-        curve_records.append(
-            {
-                "date": dt.strftime("%Y-%m-%d"),
-                "benchmark": round(float(row["nifty50_benchmark"]), 2),
-                "prob_topk_momentum": round(float(row["prob_topk_momentum_exact"]), 2),
-                "vol_filtered_risk_managed": round(float(row["vol_filtered_risk_managed_exact"]), 2),
-                "relative_strength_long_short": round(float(row["relative_strength_long_short_exact"]), 2),
-            }
-        )
+        rec = {
+            "date": dt.strftime("%Y-%m-%d"),
+            "benchmark": round(float(row["nifty50_benchmark"]), 2),
+            "prob_topk_momentum": round(float(row["prob_topk_momentum_exact"]), 2),
+            "vol_filtered_risk_managed": round(float(row["vol_filtered_risk_managed_exact"]), 2),
+            "relative_strength_long_short": round(float(row["relative_strength_long_short_exact"]), 2),
+            "timing_rule_nifty50": round(float(row["timing_rule_nifty50_exact"]), 2),
+        }
+        curve_records.append(rec)
 
     return {
         "best_strategy_id": best_strat_id,
@@ -469,6 +1070,7 @@ def run_all_strategies(
             "metrics": benchmark_metrics,
         },
         "strategies": strategies_payload,
+        "legacy_ablation": legacy_threshold_ablation,
         "equity_curves": curve_records,
         "comparison_table": comparison_rows,
     }

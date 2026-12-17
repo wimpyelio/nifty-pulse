@@ -16,6 +16,7 @@ import numpy as np
 import pandas as pd
 
 from src.config import (
+    ALL_SECTORS,
     HORIZON_DAYS,
     NIFTY50_SECTOR_MAP,
     UNIFIED_DATASET_PATH,
@@ -25,7 +26,7 @@ from src.config import (
 logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
-# Explicit Feature Group Definitions (Course Requirement)
+# Explicit Feature Group Definitions
 # ---------------------------------------------------------------------------
 TO_PREDICT: list[str] = [
     "target_ret_5d",
@@ -34,7 +35,8 @@ TO_PREDICT: list[str] = [
     "beats_nifty_5d",
 ]
 
-PRIMARY_TARGET: str = "is_positive_growth_5d"
+PRIMARY_TARGET: str = "beats_nifty_5d"
+MAGNITUDE_TARGET: str = "target_excess_ret_5d"
 
 # Auxiliary forward columns used strictly for capital simulation stop-loss checks,
 # NEVER passed as model inputs.
@@ -87,7 +89,7 @@ NUMERIC_FEATURE_CATALOG: dict[str, dict[str, str]] = {
     "obv_mom_10d": {"group": "Technical Indicators", "desc": "10-day normalized On-Balance Volume flow momentum"},
     "realized_vol_20d": {"group": "Technical Indicators", "desc": "20-day annualized realized return volatility"},
     "hl_range_pct": {"group": "Technical Indicators", "desc": "Intraday High-Low range normalized by Close"},
-    # Novel engineered NSE & cross-market features (>=5 beyond basic lecture examples)
+    # Novel engineered NSE & cross-market features
     "rel_strength_nifty_20d": {"group": "Novel NSE Engineered", "desc": "20-day excess return over Nifty 50 benchmark (^NSEI)"},
     "rolling_beta_60d": {"group": "Novel NSE Engineered", "desc": "60-day rolling OLS equity beta against Nifty 50"},
     "idiosyncratic_vol_20d": {"group": "Novel NSE Engineered", "desc": "20-day residual volatility after stripping Nifty 50 market beta"},
@@ -95,6 +97,12 @@ NUMERIC_FEATURE_CATALOG: dict[str, dict[str, str]] = {
     "overnight_gap_5d_mean": {"group": "Novel NSE Engineered", "desc": "5-day mean Open/PrevClose overnight gap (GIFT Nifty handover)"},
     "cs_mom_rank_20d": {"group": "Novel NSE Engineered", "desc": "Daily cross-sectional percentile rank of 20-day return in NSE universe"},
     "cs_vol_rank_20d": {"group": "Novel NSE Engineered", "desc": "Daily cross-sectional percentile rank of 20-day volatility in NSE universe"},
+    # NSE Delivery Volume Microstructure features (strictly causal)
+    "delivery_pct": {"group": "NSE Delivery Microstructure", "desc": "Daily NSE deliverable-to-traded share volume ratio [0-1]"},
+    "delivery_zscore_20d": {"group": "NSE Delivery Microstructure", "desc": "20-day rolling z-score of ticker delivery % (0 when archive unavailable)"},
+    "delivery_vol_divergence": {"group": "NSE Delivery Microstructure", "desc": "Delivery z-score minus total volume z-score (institutional accumulation)"},
+    "market_delivery_breadth": {"group": "NSE Delivery Microstructure", "desc": "Daily share of NSE universe exhibiting positive 20-day delivery z-score"},
+    "cs_delivery_sector_rank": {"group": "NSE Delivery Microstructure", "desc": "Daily cross-sectional delivery % percentile rank within NSE sector"},
     # Macro & Alternative Data features (yfinance cross-assets + World Bank India macro)
     "india_vix_regime_z": {"group": "Macro & Alternative", "desc": "India VIX (^INDIAVIX) 60-day rolling z-score stress indicator"},
     "india_vix_chg_5d": {"group": "Macro & Alternative", "desc": "5-day percentage change in India VIX"},
@@ -232,6 +240,27 @@ def _compute_ticker_indicators(g: pd.DataFrame) -> pd.DataFrame:
     residual_ret = g["ret_1d"] - g["rolling_beta_60d"] * nifty_ret_1d
     g["idiosyncratic_vol_20d"] = residual_ret.rolling(20, min_periods=20).std() * np.sqrt(252.0)
 
+    # Strictly causal NSE delivery % microstructure features
+    if "_raw_delivery_pct" in g.columns:
+        raw_deliv = pd.to_numeric(g["_raw_delivery_pct"], errors="coerce")
+        has_deliv = raw_deliv.notna()
+        deliv_mean20 = raw_deliv.rolling(20, min_periods=5).mean()
+        deliv_std20 = raw_deliv.rolling(20, min_periods=5).std().replace(0.0, np.nan)
+        deliv_z = ((raw_deliv - deliv_mean20) / deliv_std20).clip(-5.0, 5.0)
+        g["has_delivery_data"] = has_deliv.astype(int)
+        g["delivery_pct"] = raw_deliv.fillna(0.0).clip(0.0, 1.0)
+        g["delivery_zscore_20d"] = np.where(has_deliv, deliv_z.fillna(0.0), 0.0)
+        g["delivery_vol_divergence"] = np.where(
+            has_deliv,
+            g["delivery_zscore_20d"] - g["volume_zscore_20d"].fillna(0.0),
+            0.0,
+        )
+    else:
+        g["has_delivery_data"] = 0
+        g["delivery_pct"] = 0.0
+        g["delivery_zscore_20d"] = 0.0
+        g["delivery_vol_divergence"] = 0.0
+
     # -----------------------------------------------------------------------
     # Forward Labels (STRICTLY isolated to TO_PREDICT & SIM_TARGET_COLS)
     # -----------------------------------------------------------------------
@@ -263,6 +292,7 @@ def build_unified_features(
     benchmark_df: pd.DataFrame,
     macro_df: pd.DataFrame,
     worldbank_df: pd.DataFrame | None = None,
+    delivery_df: pd.DataFrame | None = None,
     save: bool = True,
 ) -> tuple[pd.DataFrame, list[str], list[str], list[str]]:
     """Combine all data sources into ONE unified dataframe and return (df, TO_PREDICT, NUMERIC, DUMMIES)."""
@@ -341,15 +371,44 @@ def build_unified_features(
         panel["ind_cpi_yoy_lag"] = 5.5
         panel["ind_gdp_yoy_lag"] = 6.8
 
+    # Merge NSE delivery volume % series by exact (Date, Ticker) when present
+    if delivery_df is not None and not delivery_df.empty and "delivery_pct" in delivery_df.columns:
+        dlv = delivery_df[["Date", "Ticker", "delivery_pct"]].copy()
+        dlv["Date"] = pd.to_datetime(dlv["Date"]).dt.normalize()
+        dlv = dlv.drop_duplicates(subset=["Date", "Ticker"], keep="last").rename(
+            columns={"delivery_pct": "_raw_delivery_pct"}
+        )
+        panel = panel.merge(dlv, on=["Date", "Ticker"], how="left")
+    else:
+        panel["_raw_delivery_pct"] = np.nan
+
     # Compute per-ticker technical & engineered features (strictly isolated per ticker)
     parts: list[pd.DataFrame] = []
     for _, grp in panel.groupby("Ticker", sort=False):
         parts.append(_compute_ticker_indicators(grp))
     unified = pd.concat(parts, ignore_index=True)
 
-    # Cross-sectional daily ranks (strictly per date using backward features only)
+    # Cross-sectional daily ranks & delivery breadth (strictly per Date using causal features)
     unified["cs_mom_rank_20d"] = unified.groupby("Date")["ret_20d"].rank(pct=True)
     unified["cs_vol_rank_20d"] = unified.groupby("Date")["realized_vol_20d"].rank(pct=True)
+
+    # Market-wide delivery breadth: daily share of observed tickers with positive 20d delivery z-score
+    unified["_pos_deliv_z"] = np.where(
+        unified["has_delivery_data"] == 1,
+        (unified["delivery_zscore_20d"] > 0.0).astype(float),
+        np.nan,
+    )
+    unified["market_delivery_breadth"] = (
+        unified.groupby("Date")["_pos_deliv_z"].transform("mean").fillna(0.0)
+    )
+
+    # Intra-sector delivery rank on observed tickers (0.0 when delivery archive absent on Date)
+    sec_rank = unified.groupby(["Date", "Sector"])["_raw_delivery_pct"].rank(pct=True)
+    unified["cs_delivery_sector_rank"] = np.where(
+        unified["has_delivery_data"] == 1,
+        sec_rank.fillna(0.5),
+        0.0,
+    )
 
     # Calendar & NSE-specific DUMMIES
     unified["is_month_end"] = unified["Date"].dt.is_month_end.astype(int)
@@ -371,16 +430,21 @@ def build_unified_features(
     month_dummies = month_dummies[[f"month_{m}" for m in range(1, 13)]]
 
     sector_dummies = pd.get_dummies(unified["Sector"], prefix="sector", dtype=int)
-    sector_dummy_cols = sorted(sector_dummies.columns.tolist())
-    sector_dummies = sector_dummies[sector_dummy_cols]
+    all_sector_cols = sorted(
+        {f"sector_{s}" for s in ALL_SECTORS} | set(sector_dummies.columns.tolist())
+    )
+    for col in all_sector_cols:
+        if col not in sector_dummies.columns:
+            sector_dummies[col] = 0
+    sector_dummies = sector_dummies[all_sector_cols]
 
     unified = pd.concat([unified, dow_dummies, month_dummies, sector_dummies], axis=1)
 
     dummies_cols: list[str] = (
-        ["is_month_end", "is_fo_expiry_week", "is_nifty50"]
+        ["is_month_end", "is_fo_expiry_week", "is_nifty50", "has_delivery_data"]
         + dow_dummies.columns.tolist()
         + month_dummies.columns.tolist()
-        + sector_dummy_cols
+        + all_sector_cols
     )
 
     # Drop warmup rows where backward numeric indicators are still NaN
@@ -389,7 +453,11 @@ def build_unified_features(
     unified = unified.dropna(subset=NUMERIC).sort_values(["Date", "Ticker"]).reset_index(drop=True)
 
     # Clean up helper columns not needed in final schema
-    drop_helpers = [c for c in ("nifty_ret_20d", "nifty_fwd_ret_5d", "Year") if c in unified.columns]
+    drop_helpers = [
+        c
+        for c in ("nifty_ret_20d", "nifty_fwd_ret_5d", "Year", "_raw_delivery_pct", "_pos_deliv_z")
+        if c in unified.columns
+    ]
     if drop_helpers:
         unified = unified.drop(columns=drop_helpers)
 
@@ -413,19 +481,21 @@ def run_eda(
     target_col: str = PRIMARY_TARGET,
 ) -> dict[str, Any]:
     """Compute structured Exploratory Data Analysis summary (target balance, missingness, correlations)."""
-    labeled = unified_df.dropna(subset=[target_col, "target_ret_5d"]).copy()
+    labeled = unified_df.dropna(subset=[target_col, "target_ret_5d", "target_excess_ret_5d"]).copy()
 
     # Target distribution
     pos_rate = float(labeled[target_col].mean())
+    raw_up_rate = float(labeled["is_positive_growth_5d"].mean())
     beats_nifty_rate = float(labeled["beats_nifty_5d"].mean())
     ret_stats = labeled["target_ret_5d"].describe(percentiles=[0.05, 0.25, 0.5, 0.75, 0.95])
+    ex_stats = labeled["target_excess_ret_5d"].describe(percentiles=[0.05, 0.25, 0.5, 0.75, 0.95])
 
     # Feature-to-target correlations on labeled rows
     correlations: list[dict[str, Any]] = []
     for col in numeric_cols:
         s = labeled[col]
         corr_bin = float(s.corr(labeled[target_col])) if s.std() > 0 else 0.0
-        corr_ret = float(s.corr(labeled["target_ret_5d"])) if s.std() > 0 else 0.0
+        corr_ret = float(s.corr(labeled[MAGNITUDE_TARGET])) if s.std() > 0 else 0.0
         meta = NUMERIC_FEATURE_CATALOG.get(col, {"group": "Other", "desc": col})
         correlations.append(
             {
@@ -441,6 +511,14 @@ def run_eda(
         )
     correlations.sort(key=lambda x: abs(x["corr_target_return"]), reverse=True)
 
+    # Delivery coverage summary
+    deliv_rows = int(unified_df["has_delivery_data"].sum()) if "has_delivery_data" in unified_df.columns else 0
+    deliv_days = (
+        int(unified_df.loc[unified_df["has_delivery_data"] == 1, "Date"].nunique())
+        if deliv_rows > 0
+        else 0
+    )
+
     # Sector coverage summary
     sector_counts = (
         labeled.groupby("Sector")
@@ -449,6 +527,7 @@ def run_eda(
             rows=("Date", "count"),
             positive_rate=(target_col, "mean"),
             mean_5d_ret=("target_ret_5d", "mean"),
+            mean_5d_excess=("target_excess_ret_5d", "mean"),
         )
         .reset_index()
     )
@@ -459,11 +538,14 @@ def run_eda(
             "rows": int(row["rows"]),
             "positive_rate_pct": round(float(row["positive_rate"]) * 100.0, 2),
             "mean_5d_ret_pct": round(float(row["mean_5d_ret"]) * 100.0, 3),
+            "mean_5d_excess_pct": round(float(row["mean_5d_excess"]) * 100.0, 3),
         }
         for _, row in sector_counts.iterrows()
     ]
 
     return {
+        "primary_target": target_col,
+        "magnitude_target": MAGNITUDE_TARGET,
         "total_rows": int(len(unified_df)),
         "labeled_rows": int(len(labeled)),
         "unlabeled_live_rows": int(len(unified_df) - len(labeled)),
@@ -476,15 +558,22 @@ def run_eda(
             "TO_PREDICT": len(TO_PREDICT),
             "TOTAL_MODEL_FEATURES": len(numeric_cols) + len(dummies_cols),
         },
+        "delivery_coverage": {
+            "observed_rows": deliv_rows,
+            "observed_trading_days": deliv_days,
+            "coverage_pct": round(float(deliv_rows / max(len(unified_df), 1) * 100.0), 2),
+            "status": "live_partial_or_full" if deliv_rows > 0 else "archive_blocked_403_neutral_fallback",
+        },
         "target_distribution": {
-            "positive_growth_5d_pct": round(pos_rate * 100.0, 2),
-            "negative_or_flat_5d_pct": round((1.0 - pos_rate) * 100.0, 2),
+            "primary_target_positive_pct": round(pos_rate * 100.0, 2),
+            "positive_growth_5d_pct": round(raw_up_rate * 100.0, 2),
             "beats_nifty_5d_pct": round(beats_nifty_rate * 100.0, 2),
             "target_ret_5d_mean_pct": round(float(ret_stats["mean"]) * 100.0, 3),
             "target_ret_5d_median_pct": round(float(ret_stats["50%"]) * 100.0, 3),
             "target_ret_5d_std_pct": round(float(ret_stats["std"]) * 100.0, 3),
-            "target_ret_5d_p05_pct": round(float(ret_stats["5%"]) * 100.0, 3),
-            "target_ret_5d_p95_pct": round(float(ret_stats["95%"]) * 100.0, 3),
+            "target_excess_ret_5d_mean_pct": round(float(ex_stats["mean"]) * 100.0, 3),
+            "target_excess_ret_5d_median_pct": round(float(ex_stats["50%"]) * 100.0, 3),
+            "target_excess_ret_5d_std_pct": round(float(ex_stats["std"]) * 100.0, 3),
         },
         "feature_correlations": correlations,
         "sector_summary": sector_summary,

@@ -1,4 +1,6 @@
 {
+  "primary_target": "beats_nifty_5d",
+  "magnitude_target": "target_excess_ret_5d",
   "total_rows": 138784,
   "labeled_rows": 138509,
   "unlabeled_live_rows": 275,
@@ -6,410 +8,467 @@
   "date_start": "2016-03-31",
   "date_end": "2026-12-11",
   "feature_counts": {
-    "NUMERIC": 39,
-    "DUMMIES": 29,
+    "NUMERIC": 44,
+    "DUMMIES": 30,
     "TO_PREDICT": 4,
-    "TOTAL_MODEL_FEATURES": 68
+    "TOTAL_MODEL_FEATURES": 74
+  },
+  "delivery_coverage": {
+    "observed_rows": 0,
+    "observed_trading_days": 0,
+    "coverage_pct": 0.0,
+    "status": "archive_blocked_403_neutral_fallback"
   },
   "target_distribution": {
+    "primary_target_positive_pct": 49.89,
     "positive_growth_5d_pct": 53.63,
-    "negative_or_flat_5d_pct": 46.37,
     "beats_nifty_5d_pct": 49.89,
     "target_ret_5d_mean_pct": 0.395,
     "target_ret_5d_median_pct": 0.29,
     "target_ret_5d_std_pct": 4.243,
-    "target_ret_5d_p05_pct": -5.92,
-    "target_ret_5d_p95_pct": 7.1
+    "target_excess_ret_5d_mean_pct": 0.155,
+    "target_excess_ret_5d_median_pct": -0.008,
+    "target_excess_ret_5d_std_pct": 3.647
   },
   "feature_correlations": [
     {
-      "feature": "india_vix_chg_5d",
-      "group": "Macro & Alternative",
-      "description": "5-day percentage change in India VIX",
-      "corr_target_binary": 0.00078,
-      "corr_target_return": -0.05853,
-      "mean": 0.00549,
-      "std": 0.11764,
+      "feature": "atr_14_pct",
+      "group": "Technical Indicators",
+      "description": "14-day Average True Range as fraction of Close",
+      "corr_target_binary": 0.00585,
+      "corr_target_return": 0.01972,
+      "mean": 0.02679,
+      "std": 0.01064,
       "missing_pct": 0.0
     },
     {
       "feature": "overnight_gap_5d_mean",
       "group": "Novel NSE Engineered",
       "description": "5-day mean Open/PrevClose overnight gap (GIFT Nifty handover)",
-      "corr_target_binary": 0.00833,
-      "corr_target_return": 0.0565,
+      "corr_target_binary": -0.00078,
+      "corr_target_return": 0.01625,
       "mean": 0.00139,
       "std": 0.00423,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "atr_14_pct",
-      "group": "Technical Indicators",
-      "description": "14-day Average True Range as fraction of Close",
-      "corr_target_binary": 0.01506,
-      "corr_target_return": 0.0533,
-      "mean": 0.02679,
-      "std": 0.01064,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "realized_vol_20d",
-      "group": "Technical Indicators",
-      "description": "20-day annualized realized return volatility",
-      "corr_target_binary": 0.00801,
-      "corr_target_return": 0.04057,
-      "mean": 0.27489,
-      "std": 0.12804,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "ind_cpi_yoy_lag",
-      "group": "Macro & Alternative",
-      "description": "Point-in-time lagged India CPI inflation from World Bank API (%)",
-      "corr_target_binary": 0.04689,
-      "corr_target_return": 0.0364,
-      "mean": 4.81833,
-      "std": 1.2652,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "brent_ret_10d",
-      "group": "Macro & Alternative",
-      "description": "10-day Brent crude oil return (India import/margin driver)",
-      "corr_target_binary": -0.01191,
-      "corr_target_return": 0.03336,
-      "mean": 0.00442,
-      "std": 0.08083,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "bb_bandwidth",
-      "group": "Technical Indicators",
-      "description": "20-day Bollinger Band width normalized by SMA20",
-      "corr_target_binary": 0.00595,
-      "corr_target_return": 0.02952,
-      "mean": 0.1201,
-      "std": 0.07778,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "idiosyncratic_vol_20d",
-      "group": "Novel NSE Engineered",
-      "description": "20-day residual volatility after stripping Nifty 50 market beta",
-      "corr_target_binary": -0.00334,
-      "corr_target_return": 0.02819,
-      "mean": 0.2338,
-      "std": 0.09991,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "ind_gdp_yoy_lag",
-      "group": "Macro & Alternative",
-      "description": "Point-in-time lagged India real GDP growth from World Bank API (%)",
-      "corr_target_binary": -0.00728,
-      "corr_target_return": -0.02502,
-      "mean": 5.98309,
-      "std": 4.11962,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "usdinr_ret_10d",
-      "group": "Macro & Alternative",
-      "description": "10-day USD/INR currency move (IT/exporter tailwind)",
-      "corr_target_binary": 0.00198,
-      "corr_target_return": -0.02226,
-      "mean": 0.00131,
-      "std": 0.00999,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "us10y_chg_10d",
-      "group": "Macro & Alternative",
-      "description": "10-day change in US 10Y Treasury yield (FII allocation driver)",
-      "corr_target_binary": -0.04411,
-      "corr_target_return": -0.02056,
-      "mean": 0.01081,
-      "std": 0.16527,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "macd_hist",
-      "group": "Technical Indicators",
-      "description": "Normalized MACD histogram (MACD - Signal9)",
-      "corr_target_binary": -0.00487,
-      "corr_target_return": 0.01836,
-      "mean": 0.0,
-      "std": 0.00674,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "macd_line",
-      "group": "Technical Indicators",
-      "description": "Normalized MACD line (EMA12 - EMA26) / Close",
-      "corr_target_binary": -0.00797,
-      "corr_target_return": -0.01575,
-      "mean": 0.00266,
-      "std": 0.02334,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "ema200_ratio",
-      "group": "Technical Indicators",
-      "description": "Close / EMA(200) - 1 secular bull/bear regime",
-      "corr_target_binary": -0.00616,
-      "corr_target_return": -0.01255,
-      "mean": 0.05808,
-      "std": 0.1328,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "rolling_beta_60d",
-      "group": "Novel NSE Engineered",
-      "description": "60-day rolling OLS equity beta against Nifty 50",
-      "corr_target_binary": 0.00605,
-      "corr_target_return": 0.01204,
-      "mean": 0.93846,
-      "std": 0.42833,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "ret_5d_lag5",
-      "group": "Returns & Lags",
-      "description": "Prior week's 5-day return (t-5)",
-      "corr_target_binary": 0.00305,
-      "corr_target_return": 0.01113,
-      "mean": 0.0038,
-      "std": 0.04243,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "volume_zscore_20d",
-      "group": "Novel NSE Engineered",
-      "description": "20-day rolling log-volume z-score capturing institutional flow",
-      "corr_target_binary": -0.00818,
-      "corr_target_return": -0.00944,
-      "mean": -0.01464,
-      "std": 1.02596,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "ret_10d",
-      "group": "Returns & Lags",
-      "description": "10-day backward cumulative return",
-      "corr_target_binary": -0.00851,
-      "corr_target_return": 0.0093,
-      "mean": 0.00763,
-      "std": 0.06,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "ema50_ratio",
-      "group": "Technical Indicators",
-      "description": "Close / EMA(50) - 1 intermediate trend slope",
-      "corr_target_binary": -0.01225,
-      "corr_target_return": -0.00877,
-      "mean": 0.01405,
-      "std": 0.0653,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "hl_range_pct",
-      "group": "Technical Indicators",
-      "description": "Intraday High-Low range normalized by Close",
-      "corr_target_binary": 0.00325,
-      "corr_target_return": 0.00835,
-      "mean": 0.02584,
-      "std": 0.01623,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "rel_strength_nifty_20d",
-      "group": "Novel NSE Engineered",
-      "description": "20-day excess return over Nifty 50 benchmark (^NSEI)",
-      "corr_target_binary": -0.0088,
-      "corr_target_return": -0.00803,
-      "mean": 0.00564,
-      "std": 0.0728,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "obv_mom_10d",
-      "group": "Technical Indicators",
-      "description": "10-day normalized On-Balance Volume flow momentum",
-      "corr_target_binary": -0.00507,
-      "corr_target_return": 0.0072,
-      "mean": 0.06422,
-      "std": 0.37791,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "bb_pct_b",
-      "group": "Technical Indicators",
-      "description": "20-day Bollinger Band %B position",
-      "corr_target_binary": -0.00778,
-      "corr_target_return": 0.00511,
-      "mean": 0.54477,
-      "std": 0.32546,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "cs_mom_rank_20d",
-      "group": "Novel NSE Engineered",
-      "description": "Daily cross-sectional percentile rank of 20-day return in NSE universe",
-      "corr_target_binary": -0.00718,
-      "corr_target_return": -0.00504,
-      "mean": 0.50907,
-      "std": 0.28862,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "adx_14",
-      "group": "Technical Indicators",
-      "description": "14-day Average Directional Index trend strength",
-      "corr_target_binary": 0.00247,
-      "corr_target_return": 0.0049,
-      "mean": 25.50193,
-      "std": 10.21616,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "ret_1d_lag1",
-      "group": "Returns & Lags",
-      "description": "Prior trading day 1-day return (t-1)",
-      "corr_target_binary": -0.00664,
-      "corr_target_return": -0.0044,
-      "mean": 0.00077,
-      "std": 0.01913,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "ret_60d",
-      "group": "Returns & Lags",
-      "description": "60-day (~1 quarter) backward momentum return",
-      "corr_target_binary": -0.00481,
-      "corr_target_return": -0.00426,
-      "mean": 0.04635,
-      "std": 0.15185,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "stoch_k_14",
-      "group": "Technical Indicators",
-      "description": "14-day Stochastic oscillator %K",
-      "corr_target_binary": -0.0105,
-      "corr_target_return": -0.00378,
-      "mean": 53.41543,
-      "std": 29.31504,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "stoch_d_3",
-      "group": "Technical Indicators",
-      "description": "3-day smoothed Stochastic oscillator %D",
-      "corr_target_binary": -0.01007,
-      "corr_target_return": -0.00377,
-      "mean": 53.39992,
-      "std": 27.32827,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "ret_1d",
-      "group": "Returns & Lags",
-      "description": "1-day backward close-to-close return",
-      "corr_target_binary": -0.00955,
-      "corr_target_return": 0.00374,
-      "mean": 0.00078,
-      "std": 0.01912,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "cs_vol_rank_20d",
-      "group": "Novel NSE Engineered",
-      "description": "Daily cross-sectional percentile rank of 20-day volatility in NSE universe",
-      "corr_target_binary": -0.00392,
-      "corr_target_return": 0.00372,
-      "mean": 0.50911,
-      "std": 0.28863,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "ret_1d_lag2",
-      "group": "Returns & Lags",
-      "description": "Two-day lagged 1-day return (t-2)",
-      "corr_target_binary": -0.00483,
-      "corr_target_return": 0.00343,
-      "mean": 0.00076,
-      "std": 0.01914,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "ema10_ratio",
-      "group": "Technical Indicators",
-      "description": "Close / EMA(10) - 1 short-term trend extension",
-      "corr_target_binary": -0.01408,
-      "corr_target_return": 0.00324,
-      "mean": 0.00252,
-      "std": 0.02712,
       "missing_pct": 0.0
     },
     {
       "feature": "ret_5d",
       "group": "Returns & Lags",
       "description": "5-day backward cumulative return",
-      "corr_target_binary": -0.01457,
-      "corr_target_return": 0.00286,
+      "corr_target_binary": -0.02053,
+      "corr_target_return": -0.01624,
       "mean": 0.00381,
       "std": 0.04245,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "india_vix_regime_z",
-      "group": "Macro & Alternative",
-      "description": "India VIX (^INDIAVIX) 60-day rolling z-score stress indicator",
-      "corr_target_binary": 0.02306,
-      "corr_target_return": 0.00224,
-      "mean": -0.03351,
-      "std": 1.31735,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "rsi_14",
-      "group": "Technical Indicators",
-      "description": "14-day Wilder Relative Strength Index (0-100)",
-      "corr_target_binary": -0.01025,
-      "corr_target_return": 0.00116,
-      "mean": 52.52454,
-      "std": 12.2481,
-      "missing_pct": 0.0
-    },
-    {
-      "feature": "ret_20d",
-      "group": "Returns & Lags",
-      "description": "20-day (~1 month) backward momentum return",
-      "corr_target_binary": -0.00528,
-      "corr_target_return": 0.00081,
-      "mean": 0.01518,
-      "std": 0.08541,
       "missing_pct": 0.0
     },
     {
       "feature": "ret_3d",
       "group": "Returns & Lags",
       "description": "3-day backward cumulative return",
-      "corr_target_binary": -0.01232,
-      "corr_target_return": 0.00074,
+      "corr_target_binary": -0.02069,
+      "corr_target_return": -0.01603,
       "mean": 0.0023,
       "std": 0.03291,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "ema10_ratio",
+      "group": "Technical Indicators",
+      "description": "Close / EMA(10) - 1 short-term trend extension",
+      "corr_target_binary": -0.02182,
+      "corr_target_return": -0.01508,
+      "mean": 0.00252,
+      "std": 0.02712,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "rolling_beta_60d",
+      "group": "Novel NSE Engineered",
+      "description": "60-day rolling OLS equity beta against Nifty 50",
+      "corr_target_binary": 0.00979,
+      "corr_target_return": 0.01475,
+      "mean": 0.93846,
+      "std": 0.42833,
       "missing_pct": 0.0
     },
     {
       "feature": "ema20_ratio",
       "group": "Technical Indicators",
       "description": "Close / EMA(20) - 1 medium-term trend extension",
-      "corr_target_binary": -0.01288,
-      "corr_target_return": -0.0006,
+      "corr_target_binary": -0.02044,
+      "corr_target_return": -0.0145,
       "mean": 0.00538,
       "std": 0.04041,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "brent_ret_10d",
+      "group": "Macro & Alternative",
+      "description": "10-day Brent crude oil return (India import/margin driver)",
+      "corr_target_binary": 0.00434,
+      "corr_target_return": 0.01283,
+      "mean": 0.00442,
+      "std": 0.08083,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "rel_strength_nifty_20d",
+      "group": "Novel NSE Engineered",
+      "description": "20-day excess return over Nifty 50 benchmark (^NSEI)",
+      "corr_target_binary": -0.0144,
+      "corr_target_return": -0.01241,
+      "mean": 0.00564,
+      "std": 0.0728,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "ret_1d_lag1",
+      "group": "Returns & Lags",
+      "description": "Prior trading day 1-day return (t-1)",
+      "corr_target_binary": -0.01385,
+      "corr_target_return": -0.01185,
+      "mean": 0.00077,
+      "std": 0.01913,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "stoch_k_14",
+      "group": "Technical Indicators",
+      "description": "14-day Stochastic oscillator %K",
+      "corr_target_binary": -0.01275,
+      "corr_target_return": -0.01166,
+      "mean": 53.41543,
+      "std": 29.31504,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "ind_cpi_yoy_lag",
+      "group": "Macro & Alternative",
+      "description": "Point-in-time lagged India CPI inflation from World Bank API (%)",
+      "corr_target_binary": 0.00249,
+      "corr_target_return": 0.01133,
+      "mean": 4.81833,
+      "std": 1.2652,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "rsi_14",
+      "group": "Technical Indicators",
+      "description": "14-day Wilder Relative Strength Index (0-100)",
+      "corr_target_binary": -0.01626,
+      "corr_target_return": -0.01121,
+      "mean": 52.52454,
+      "std": 12.2481,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "ema50_ratio",
+      "group": "Technical Indicators",
+      "description": "Close / EMA(50) - 1 intermediate trend slope",
+      "corr_target_binary": -0.01746,
+      "corr_target_return": -0.01121,
+      "mean": 0.01405,
+      "std": 0.0653,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "macd_line",
+      "group": "Technical Indicators",
+      "description": "Normalized MACD line (EMA12 - EMA26) / Close",
+      "corr_target_binary": -0.01208,
+      "corr_target_return": -0.01092,
+      "mean": 0.00266,
+      "std": 0.02334,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "stoch_d_3",
+      "group": "Technical Indicators",
+      "description": "3-day smoothed Stochastic oscillator %D",
+      "corr_target_binary": -0.00989,
+      "corr_target_return": -0.0106,
+      "mean": 53.39992,
+      "std": 27.32827,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "bb_pct_b",
+      "group": "Technical Indicators",
+      "description": "20-day Bollinger Band %B position",
+      "corr_target_binary": -0.01397,
+      "corr_target_return": -0.00907,
+      "mean": 0.54477,
+      "std": 0.32546,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "ret_20d",
+      "group": "Returns & Lags",
+      "description": "20-day (~1 month) backward momentum return",
+      "corr_target_binary": -0.01331,
+      "corr_target_return": -0.00881,
+      "mean": 0.01518,
+      "std": 0.08541,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "ret_10d",
+      "group": "Returns & Lags",
+      "description": "10-day backward cumulative return",
+      "corr_target_binary": -0.01414,
+      "corr_target_return": -0.00834,
+      "mean": 0.00763,
+      "std": 0.06,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "india_vix_regime_z",
+      "group": "Macro & Alternative",
+      "description": "India VIX (^INDIAVIX) 60-day rolling z-score stress indicator",
+      "corr_target_binary": 0.00599,
+      "corr_target_return": 0.0082,
+      "mean": -0.03351,
+      "std": 1.31735,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "ret_1d",
+      "group": "Returns & Lags",
+      "description": "1-day backward close-to-close return",
+      "corr_target_binary": -0.01508,
+      "corr_target_return": -0.00798,
+      "mean": 0.00078,
+      "std": 0.01912,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "india_vix_chg_5d",
+      "group": "Macro & Alternative",
+      "description": "5-day percentage change in India VIX",
+      "corr_target_binary": 0.00048,
+      "corr_target_return": -0.00729,
+      "mean": 0.00549,
+      "std": 0.11764,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "ret_1d_lag2",
+      "group": "Returns & Lags",
+      "description": "Two-day lagged 1-day return (t-2)",
+      "corr_target_binary": -0.00653,
+      "corr_target_return": -0.00722,
+      "mean": 0.00076,
+      "std": 0.01914,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "ind_gdp_yoy_lag",
+      "group": "Macro & Alternative",
+      "description": "Point-in-time lagged India real GDP growth from World Bank API (%)",
+      "corr_target_binary": 0.01216,
+      "corr_target_return": -0.00597,
+      "mean": 5.98309,
+      "std": 4.11962,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "realized_vol_20d",
+      "group": "Technical Indicators",
+      "description": "20-day annualized realized return volatility",
+      "corr_target_binary": -0.00323,
+      "corr_target_return": 0.00588,
+      "mean": 0.27489,
+      "std": 0.12804,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "cs_mom_rank_20d",
+      "group": "Novel NSE Engineered",
+      "description": "Daily cross-sectional percentile rank of 20-day return in NSE universe",
+      "corr_target_binary": -0.00744,
+      "corr_target_return": -0.00587,
+      "mean": 0.50907,
+      "std": 0.28862,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "usdinr_ret_10d",
+      "group": "Macro & Alternative",
+      "description": "10-day USD/INR currency move (IT/exporter tailwind)",
+      "corr_target_binary": 0.00813,
+      "corr_target_return": 0.00508,
+      "mean": 0.00131,
+      "std": 0.00999,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "ret_5d_lag5",
+      "group": "Returns & Lags",
+      "description": "Prior week's 5-day return (t-5)",
+      "corr_target_binary": 0.00083,
+      "corr_target_return": 0.00504,
+      "mean": 0.0038,
+      "std": 0.04243,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "cs_vol_rank_20d",
+      "group": "Novel NSE Engineered",
+      "description": "Daily cross-sectional percentile rank of 20-day volatility in NSE universe",
+      "corr_target_binary": 0.00158,
+      "corr_target_return": 0.00434,
+      "mean": 0.50911,
+      "std": 0.28863,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "macd_hist",
+      "group": "Technical Indicators",
+      "description": "Normalized MACD histogram (MACD - Signal9)",
+      "corr_target_binary": -0.00884,
+      "corr_target_return": -0.00413,
+      "mean": 0.0,
+      "std": 0.00674,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "hl_range_pct",
+      "group": "Technical Indicators",
+      "description": "Intraday High-Low range normalized by Close",
+      "corr_target_binary": 0.00033,
+      "corr_target_return": 0.00353,
+      "mean": 0.02584,
+      "std": 0.01623,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "idiosyncratic_vol_20d",
+      "group": "Novel NSE Engineered",
+      "description": "20-day residual volatility after stripping Nifty 50 market beta",
+      "corr_target_binary": -0.0077,
+      "corr_target_return": 0.00259,
+      "mean": 0.2338,
+      "std": 0.09991,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "bb_bandwidth",
+      "group": "Technical Indicators",
+      "description": "20-day Bollinger Band width normalized by SMA20",
+      "corr_target_binary": -0.00155,
+      "corr_target_return": 0.00218,
+      "mean": 0.1201,
+      "std": 0.07778,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "obv_mom_10d",
+      "group": "Technical Indicators",
+      "description": "10-day normalized On-Balance Volume flow momentum",
+      "corr_target_binary": -0.00738,
+      "corr_target_return": -0.00211,
+      "mean": 0.06422,
+      "std": 0.37791,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "ret_60d",
+      "group": "Returns & Lags",
+      "description": "60-day (~1 quarter) backward momentum return",
+      "corr_target_binary": -0.00818,
+      "corr_target_return": 0.00201,
+      "mean": 0.04635,
+      "std": 0.15185,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "volume_zscore_20d",
+      "group": "Novel NSE Engineered",
+      "description": "20-day rolling log-volume z-score capturing institutional flow",
+      "corr_target_binary": -0.00398,
+      "corr_target_return": -0.00151,
+      "mean": -0.01464,
+      "std": 1.02596,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "us10y_chg_10d",
+      "group": "Macro & Alternative",
+      "description": "10-day change in US 10Y Treasury yield (FII allocation driver)",
+      "corr_target_binary": 0.00373,
+      "corr_target_return": 0.00052,
+      "mean": 0.01081,
+      "std": 0.16527,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "adx_14",
+      "group": "Technical Indicators",
+      "description": "14-day Average Directional Index trend strength",
+      "corr_target_binary": 0.00207,
+      "corr_target_return": 0.00047,
+      "mean": 25.50193,
+      "std": 10.21616,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "ema200_ratio",
+      "group": "Technical Indicators",
+      "description": "Close / EMA(200) - 1 secular bull/bear regime",
+      "corr_target_binary": -0.00538,
+      "corr_target_return": -0.00032,
+      "mean": 0.05808,
+      "std": 0.1328,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "delivery_pct",
+      "group": "NSE Delivery Microstructure",
+      "description": "Daily NSE deliverable-to-traded share volume ratio [0-1]",
+      "corr_target_binary": 0.0,
+      "corr_target_return": 0.0,
+      "mean": 0.0,
+      "std": 0.0,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "delivery_zscore_20d",
+      "group": "NSE Delivery Microstructure",
+      "description": "20-day rolling z-score of ticker delivery % (0 when archive unavailable)",
+      "corr_target_binary": 0.0,
+      "corr_target_return": 0.0,
+      "mean": 0.0,
+      "std": 0.0,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "delivery_vol_divergence",
+      "group": "NSE Delivery Microstructure",
+      "description": "Delivery z-score minus total volume z-score (institutional accumulation)",
+      "corr_target_binary": 0.0,
+      "corr_target_return": 0.0,
+      "mean": 0.0,
+      "std": 0.0,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "market_delivery_breadth",
+      "group": "NSE Delivery Microstructure",
+      "description": "Daily share of NSE universe exhibiting positive 20-day delivery z-score",
+      "corr_target_binary": 0.0,
+      "corr_target_return": 0.0,
+      "mean": 0.0,
+      "std": 0.0,
+      "missing_pct": 0.0
+    },
+    {
+      "feature": "cs_delivery_sector_rank",
+      "group": "NSE Delivery Microstructure",
+      "description": "Daily cross-sectional delivery % percentile rank within NSE sector",
+      "corr_target_binary": 0.0,
+      "corr_target_return": 0.0,
+      "mean": 0.0,
+      "std": 0.0,
       "missing_pct": 0.0
     }
   ],
@@ -418,64 +477,73 @@
       "sector": "Auto",
       "tickers": 5,
       "rows": 12590,
-      "positive_rate_pct": 53.15,
-      "mean_5d_ret_pct": 0.386
+      "positive_rate_pct": 49.09,
+      "mean_5d_ret_pct": 0.386,
+      "mean_5d_excess_pct": 0.146
     },
     {
       "sector": "Consumer",
       "tickers": 10,
       "rows": 25180,
-      "positive_rate_pct": 53.64,
-      "mean_5d_ret_pct": 0.405
+      "positive_rate_pct": 49.71,
+      "mean_5d_ret_pct": 0.405,
+      "mean_5d_excess_pct": 0.164
     },
     {
       "sector": "Energy",
       "tickers": 6,
       "rows": 15108,
-      "positive_rate_pct": 52.67,
-      "mean_5d_ret_pct": 0.332
+      "positive_rate_pct": 48.28,
+      "mean_5d_ret_pct": 0.332,
+      "mean_5d_excess_pct": 0.092
     },
     {
       "sector": "Financials",
       "tickers": 11,
       "rows": 27698,
-      "positive_rate_pct": 53.5,
-      "mean_5d_ret_pct": 0.386
+      "positive_rate_pct": 50.2,
+      "mean_5d_ret_pct": 0.386,
+      "mean_5d_excess_pct": 0.146
     },
     {
       "sector": "IT",
       "tickers": 7,
       "rows": 17626,
-      "positive_rate_pct": 54.47,
-      "mean_5d_ret_pct": 0.425
+      "positive_rate_pct": 50.96,
+      "mean_5d_ret_pct": 0.425,
+      "mean_5d_excess_pct": 0.184
     },
     {
       "sector": "Infra",
       "tickers": 5,
       "rows": 12590,
-      "positive_rate_pct": 53.66,
-      "mean_5d_ret_pct": 0.442
+      "positive_rate_pct": 50.75,
+      "mean_5d_ret_pct": 0.442,
+      "mean_5d_excess_pct": 0.202
     },
     {
       "sector": "Metals",
       "tickers": 3,
       "rows": 7554,
-      "positive_rate_pct": 55.75,
-      "mean_5d_ret_pct": 0.534
+      "positive_rate_pct": 51.65,
+      "mean_5d_ret_pct": 0.534,
+      "mean_5d_excess_pct": 0.293
     },
     {
       "sector": "Pharma",
       "tickers": 7,
       "rows": 17645,
-      "positive_rate_pct": 53.17,
-      "mean_5d_ret_pct": 0.32
+      "positive_rate_pct": 48.88,
+      "mean_5d_ret_pct": 0.32,
+      "mean_5d_excess_pct": 0.08
     },
     {
       "sector": "Telecom",
       "tickers": 1,
       "rows": 2518,
-      "positive_rate_pct": 53.73,
-      "mean_5d_ret_pct": 0.469
+      "positive_rate_pct": 51.91,
+      "mean_5d_ret_pct": 0.469,
+      "mean_5d_excess_pct": 0.229
     }
   ]
 }

@@ -6,7 +6,7 @@ interface RegimeTickersViewProps {
   summary: PipelineSummary;
 }
 
-export function RegimeTickersView({ summary }: RegimeTickersViewProps) {
+export function RegimeTickersBlock({ summary }: RegimeTickersViewProps) {
   const { simulation, latest_signals, latest_signals_date } = summary;
   const strategyIds = Object.keys(simulation.strategies);
   const [selectedStratId, setSelectedStratId] = useState<string>(simulation.best_strategy_id);
@@ -31,18 +31,22 @@ export function RegimeTickersView({ summary }: RegimeTickersViewProps) {
   }, [strategy.ticker_attribution, tickerQuery, sortBy]);
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+    <div className="max-w-[1060px] space-y-8 pt-4">
+      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 border-t border-dashed border-[var(--rule)] pt-6">
         <div>
-          <p className="text-xs font-medium text-emerald-400">
-            Out-of-Sample Attribution · Market Regime · Sector · Individual NSE Equities
-          </p>
-          <h1 className="text-2xl font-bold text-slate-100 tracking-tight mt-1">
+          <h3 className="text-lg font-semibold text-[var(--ink)]">
             Regime, Sector &amp; Ticker Performance Attribution
-          </h1>
+          </h3>
+          <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+            Inspect out-of-sample exact-capital attribution and the latest scored NSE equities.
+          </p>
         </div>
 
-        <div className="inline-flex items-center p-1 bg-[#131C2E] border border-slate-800 rounded-md self-start sm:self-auto" role="group" aria-label="Select strategy for attribution">
+        <div
+          className="inline-flex items-center p-0.5 bg-[var(--surface-subtle)] border border-[var(--rule)] rounded-sm self-start sm:self-auto"
+          role="group"
+          aria-label="Select strategy for attribution"
+        >
           {strategyIds.map((sid) => {
             const st = simulation.strategies[sid];
             const shortLabel =
@@ -57,10 +61,10 @@ export function RegimeTickersView({ summary }: RegimeTickersViewProps) {
                 type="button"
                 onClick={() => setSelectedStratId(sid)}
                 title={st.name}
-                className={`px-3 py-1.5 text-xs font-medium rounded whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                className={`px-3 py-1.5 text-xs font-medium rounded-xs whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                   selectedStratId === sid
-                    ? 'bg-[#1E293B] text-slate-100'
-                    : 'text-slate-400 hover:text-slate-200'
+                    ? 'bg-[var(--accent)] text-[var(--accent-ink)]'
+                    : 'text-[var(--ink-muted)] hover:text-[var(--ink)]'
                 }`}
               >
                 {shortLabel}
@@ -71,55 +75,56 @@ export function RegimeTickersView({ summary }: RegimeTickersViewProps) {
       </div>
 
       {/* Market Regime Attribution */}
-      <section className="bg-[#0D1422] border border-slate-800 rounded-lg overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-800">
-          <h2 className="text-base font-semibold text-slate-100">
+      <div className="border border-[var(--rule)] bg-[var(--surface)] rounded-md overflow-hidden">
+        <div className="px-4 py-3.5 border-b border-[var(--rule)]">
+          <h4 className="text-sm font-semibold text-[var(--ink)]">
             NSE Market Regime Breakdown — {strategy.name}
-          </h2>
-          <p className="text-xs text-slate-400 mt-0.5">
+          </h4>
+          <p className="text-xs text-[var(--ink-muted)] mt-0.5">
             Classifies every test trading day strictly using observable Nifty 50 vs 50-day SMA and India VIX 60-day z-score.
           </p>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-sm">
+          <table className="w-full text-left border-collapse text-xs sm:text-sm">
             <thead>
-              <tr className="border-b border-slate-800 bg-[#131C2E] text-xs font-medium text-slate-400">
-                <th className="py-3 px-5">Market Regime</th>
-                <th className="py-3 px-4 text-right">Trading Days</th>
-                <th className="py-3 px-4 text-right">Strategy Return</th>
-                <th className="py-3 px-4 text-right">Nifty 50 Return</th>
-                <th className="py-3 px-4 text-right">Excess Alpha</th>
-                <th className="py-3 px-5 text-right">Regime Sharpe</th>
+              <tr className="border-b border-[var(--rule)] bg-[var(--surface-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                <th className="sticky-col bg-[var(--surface-subtle)] py-3 px-4 border-r border-[var(--rule)]">
+                  Market Regime
+                </th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Days</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Strategy</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Nifty 50</th>
+                <th className="py-3 px-3 text-right whitespace-nowrap">Excess Alpha</th>
+                <th className="py-3 px-4 text-right whitespace-nowrap">Regime Sharpe</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/80">
+            <tbody className="divide-y divide-[var(--rule)]">
               {strategy.regime_attribution.map((reg) => (
-                <tr key={reg.regime} className="hover:bg-[#131C2E]/50">
-                  <td className="py-3 px-5 font-medium text-slate-100 whitespace-nowrap">{reg.regime}</td>
-                  <td className="py-3 px-4 text-right num text-slate-400">{reg.trading_days}</td>
+                <tr key={reg.regime}>
+                  <td className="sticky-col bg-[var(--surface)] py-3 px-4 font-medium text-[var(--ink)] whitespace-nowrap border-r border-[var(--rule)]">
+                    {reg.regime}
+                  </td>
+                  <td className="py-3 px-3 text-right num text-[var(--ink-muted)]">{reg.trading_days}</td>
                   <td
-                    className={`py-3 px-4 text-right num font-medium ${
-                      reg.strategy_cum_return_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
+                    className="py-3 px-3 text-right num font-medium whitespace-nowrap"
+                    style={{ color: reg.strategy_cum_return_pct >= 0 ? 'var(--pos)' : 'var(--neg)' }}
                   >
                     {formatSignedPct(reg.strategy_cum_return_pct)}
                   </td>
                   <td
-                    className={`py-3 px-4 text-right num ${
-                      reg.benchmark_cum_return_pct >= 0 ? 'text-slate-300' : 'text-rose-400'
-                    }`}
+                    className="py-3 px-3 text-right num whitespace-nowrap"
+                    style={{ color: reg.benchmark_cum_return_pct >= 0 ? 'var(--ink-secondary)' : 'var(--neg)' }}
                   >
                     {formatSignedPct(reg.benchmark_cum_return_pct)}
                   </td>
                   <td
-                    className={`py-3 px-4 text-right num font-medium ${
-                      reg.excess_return_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
+                    className="py-3 px-3 text-right num font-medium whitespace-nowrap"
+                    style={{ color: reg.excess_return_pct >= 0 ? 'var(--pos)' : 'var(--neg)' }}
                   >
                     {formatSignedPct(reg.excess_return_pct)}
                   </td>
-                  <td className="py-3 px-5 text-right num text-slate-100">
+                  <td className="py-3 px-4 text-right num text-[var(--ink)]">
                     {reg.strategy_sharpe.toFixed(3)}
                   </td>
                 </tr>
@@ -127,37 +132,40 @@ export function RegimeTickersView({ summary }: RegimeTickersViewProps) {
             </tbody>
           </table>
         </div>
-      </section>
+      </div>
 
       {/* Sector & Ticker Attribution Side-by-Side */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <section className="lg:col-span-5 bg-[#0D1422] border border-slate-800 rounded-lg overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-800">
-            <h2 className="text-base font-semibold text-slate-100">Sector P&amp;L Attribution</h2>
-            <p className="text-xs text-slate-400 mt-0.5">Realized exact-capital net P&amp;L by NSE sector.</p>
+        <div className="lg:col-span-5 border border-[var(--rule)] bg-[var(--surface)] rounded-md overflow-hidden">
+          <div className="px-4 py-3.5 border-b border-[var(--rule)]">
+            <h4 className="text-sm font-semibold text-[var(--ink)]">Sector P&amp;L Attribution</h4>
+            <p className="text-xs text-[var(--ink-muted)] mt-0.5">Realized exact-capital net P&amp;L by NSE sector.</p>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse text-sm">
+            <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="border-b border-slate-800 bg-[#131C2E] text-xs font-medium text-slate-400">
-                  <th className="py-2.5 px-5">Sector</th>
+                <tr className="border-b border-[var(--rule)] bg-[var(--surface-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                  <th className="sticky-col bg-[var(--surface-subtle)] py-2.5 px-4 border-r border-[var(--rule)]">
+                    Sector
+                  </th>
                   <th className="py-2.5 px-3 text-right">Trades</th>
                   <th className="py-2.5 px-3 text-right">Win%</th>
-                  <th className="py-2.5 px-5 text-right">Net P&amp;L</th>
+                  <th className="py-2.5 px-4 text-right">Net P&amp;L</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/80">
+              <tbody className="divide-y divide-[var(--rule)]">
                 {strategy.sector_attribution.map((sec) => (
-                  <tr key={sec.sector} className="hover:bg-[#131C2E]/50">
-                    <td className="py-2.5 px-5 font-medium text-slate-100">{sec.sector}</td>
-                    <td className="py-2.5 px-3 text-right num text-xs text-slate-400">{sec.trades}</td>
-                    <td className="py-2.5 px-3 text-right num text-xs text-slate-300">
+                  <tr key={sec.sector}>
+                    <td className="sticky-col bg-[var(--surface)] py-2.5 px-4 font-medium text-[var(--ink)] border-r border-[var(--rule)]">
+                      {sec.sector}
+                    </td>
+                    <td className="py-2.5 px-3 text-right num text-[var(--ink-muted)]">{sec.trades}</td>
+                    <td className="py-2.5 px-3 text-right num text-[var(--ink-secondary)]">
                       {sec.win_rate_pct.toFixed(1)}%
                     </td>
                     <td
-                      className={`py-2.5 px-5 text-right num text-xs font-medium whitespace-nowrap ${
-                        sec.total_pnl_inr >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                      }`}
+                      className="py-2.5 px-4 text-right num font-medium whitespace-nowrap"
+                      style={{ color: sec.total_pnl_inr >= 0 ? 'var(--pos)' : 'var(--neg)' }}
                     >
                       {formatInr(sec.total_pnl_inr)}
                     </td>
@@ -166,16 +174,16 @@ export function RegimeTickersView({ summary }: RegimeTickersViewProps) {
               </tbody>
             </table>
           </div>
-        </section>
+        </div>
 
-        <section className="lg:col-span-7 bg-[#0D1422] border border-slate-800 rounded-lg overflow-hidden">
-          <div className="px-5 py-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+        <div className="lg:col-span-7 border border-[var(--rule)] bg-[var(--surface)] rounded-md overflow-hidden">
+          <div className="px-4 py-3.5 border-b border-[var(--rule)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
             <div>
-              <h2 className="text-base font-semibold text-slate-100">
+              <h4 className="text-sm font-semibold text-[var(--ink)]">
                 Ticker Attribution ({filteredTickers.length} traded names)
-              </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
-                Inspect top contributors and detractors across the NSE universe.
+              </h4>
+              <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+                Top contributors and detractors across the NSE universe.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -186,14 +194,14 @@ export function RegimeTickersView({ summary }: RegimeTickersViewProps) {
                 value={tickerQuery}
                 onChange={(e) => setTickerQuery(e.target.value)}
                 placeholder="Ticker or sector..."
-                className="w-36 rounded-md border border-slate-700 bg-[#131C2E] px-2.5 py-1.5 text-xs text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="w-36 rounded-sm border border-[var(--rule-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               />
               <label htmlFor="ticker-sort" className="sr-only">Sort tickers</label>
               <select
                 id="ticker-sort"
                 value={sortBy}
                 onChange={(e) => setSortBy(e.target.value as 'pnl_desc' | 'pnl_asc' | 'win_desc')}
-                className="rounded-md border border-slate-700 bg-[#131C2E] px-2.5 py-1.5 text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                className="rounded-sm border border-[var(--rule-strong)] bg-[var(--surface)] px-2.5 py-1.5 text-xs text-[var(--ink)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
               >
                 <option value="pnl_desc">Top P&amp;L</option>
                 <option value="pnl_asc">Worst P&amp;L</option>
@@ -203,37 +211,37 @@ export function RegimeTickersView({ summary }: RegimeTickersViewProps) {
           </div>
 
           <div className="overflow-x-auto max-h-80 overflow-y-auto">
-            <table className="w-full text-left border-collapse text-sm">
-              <thead className="sticky top-0 bg-[#131C2E] border-b border-slate-800 text-xs font-medium text-slate-400">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead className="sticky top-0 z-10 bg-[var(--surface-subtle)] border-b border-[var(--rule)] text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
                 <tr>
-                  <th className="py-2.5 px-5">Ticker</th>
+                  <th className="sticky-col bg-[var(--surface-subtle)] py-2.5 px-4 border-r border-[var(--rule)]">
+                    Ticker
+                  </th>
                   <th className="py-2.5 px-3">Sector</th>
                   <th className="py-2.5 px-3 text-right">Trades</th>
                   <th className="py-2.5 px-3 text-right">Win%</th>
                   <th className="py-2.5 px-3 text-right">Avg Net</th>
-                  <th className="py-2.5 px-5 text-right">Total P&amp;L</th>
+                  <th className="py-2.5 px-4 text-right">Total P&amp;L</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/80">
+              <tbody className="divide-y divide-[var(--rule)]">
                 {filteredTickers.map((t) => (
-                  <tr key={t.ticker} className="hover:bg-[#131C2E]/50">
-                    <td className="py-2.5 px-5 font-mono text-xs font-medium text-slate-100 whitespace-nowrap">
+                  <tr key={t.ticker}>
+                    <td className="sticky-col bg-[var(--surface)] py-2.5 px-4 font-mono font-medium text-[var(--ink)] whitespace-nowrap border-r border-[var(--rule)]">
                       {t.ticker}
                     </td>
-                    <td className="py-2.5 px-3 text-xs text-slate-400 whitespace-nowrap">{t.sector}</td>
-                    <td className="py-2.5 px-3 text-right num text-xs text-slate-400">{t.trades}</td>
-                    <td className="py-2.5 px-3 text-right num text-xs text-slate-300">{t.win_rate_pct.toFixed(1)}%</td>
+                    <td className="py-2.5 px-3 text-[var(--ink-muted)] whitespace-nowrap">{t.sector}</td>
+                    <td className="py-2.5 px-3 text-right num text-[var(--ink-muted)]">{t.trades}</td>
+                    <td className="py-2.5 px-3 text-right num text-[var(--ink-secondary)]">{t.win_rate_pct.toFixed(1)}%</td>
                     <td
-                      className={`py-2.5 px-3 text-right num text-xs ${
-                        t.avg_net_ret_pct >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                      }`}
+                      className="py-2.5 px-3 text-right num"
+                      style={{ color: t.avg_net_ret_pct >= 0 ? 'var(--pos)' : 'var(--neg)' }}
                     >
                       {formatSignedPct(t.avg_net_ret_pct, 2)}
                     </td>
                     <td
-                      className={`py-2.5 px-5 text-right num text-xs font-medium whitespace-nowrap ${
-                        t.total_pnl_inr >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                      }`}
+                      className="py-2.5 px-4 text-right num font-medium whitespace-nowrap"
+                      style={{ color: t.total_pnl_inr >= 0 ? 'var(--pos)' : 'var(--neg)' }}
                     >
                       {formatInr(t.total_pnl_inr)}
                     </td>
@@ -242,76 +250,77 @@ export function RegimeTickersView({ summary }: RegimeTickersViewProps) {
               </tbody>
             </table>
           </div>
-        </section>
+        </div>
       </div>
 
       {/* Latest Live Signals Table */}
-      <section className="bg-[#0D1422] border border-slate-800 rounded-lg overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-800 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+      <div className="border border-[var(--rule)] bg-[var(--surface)] rounded-md overflow-hidden">
+        <div className="px-4 py-3.5 border-b border-[var(--rule)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
           <div>
-            <h2 className="text-base font-semibold text-slate-100">
+            <h4 className="text-sm font-semibold text-[var(--ink)]">
               Latest Scored NSE Signals — {latest_signals_date}
-            </h2>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Generated from <span className="font-mono text-slate-300">outputs/predictions/latest_signals.csv</span> using frozen validation threshold τ* = {summary.modeling.best_threshold.toFixed(2)}. Educational research output only.
+            </h4>
+            <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+              Generated from <span className="font-mono">outputs/predictions/latest_signals.csv</span> at validation threshold τ* = {summary.modeling.best_threshold.toFixed(2)}.
             </p>
           </div>
-          <span className="text-xs text-slate-400">Top 15 ranked by P(up 5d)</span>
+          <span className="text-xs text-[var(--ink-muted)]">Top 15 ranked by P(up 5d)</span>
         </div>
 
         <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-sm">
+          <table className="w-full text-left border-collapse text-xs">
             <thead>
-              <tr className="border-b border-slate-800 bg-[#131C2E] text-xs font-medium text-slate-400">
-                <th className="py-2.5 px-5">Ticker</th>
+              <tr className="border-b border-[var(--rule)] bg-[var(--surface-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                <th className="sticky-col bg-[var(--surface-subtle)] py-2.5 px-4 border-r border-[var(--rule)]">
+                  Ticker
+                </th>
                 <th className="py-2.5 px-4">Sector</th>
-                <th className="py-2.5 px-4 text-right">Last Close (₹)</th>
-                <th className="py-2.5 px-4 text-right">5d Ret</th>
-                <th className="py-2.5 px-4 text-right">RSI(14)</th>
-                <th className="py-2.5 px-4 text-right">Rel Str vs Nifty</th>
-                <th className="py-2.5 px-4 text-right">P(up 5d)</th>
-                <th className="py-2.5 px-5">Signal</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">Last Close (₹)</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">5d Ret</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">RSI(14)</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">Rel vs Nifty</th>
+                <th className="py-2.5 px-3 text-right whitespace-nowrap">P(up 5d)</th>
+                <th className="py-2.5 px-4">Signal</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800/80">
+            <tbody className="divide-y divide-[var(--rule)]">
               {latest_signals.slice(0, 15).map((sig) => (
-                <tr key={sig.Ticker} className="hover:bg-[#131C2E]/50">
-                  <td className="py-2.5 px-5 font-mono text-xs font-medium text-slate-100 whitespace-nowrap">
+                <tr key={sig.Ticker}>
+                  <td className="sticky-col bg-[var(--surface)] py-2.5 px-4 font-mono font-medium text-[var(--ink)] whitespace-nowrap border-r border-[var(--rule)]">
                     {sig.Ticker}
                   </td>
-                  <td className="py-2.5 px-4 text-xs text-slate-400 whitespace-nowrap">{sig.Sector}</td>
-                  <td className="py-2.5 px-4 text-right num text-xs text-slate-100">
+                  <td className="py-2.5 px-4 text-[var(--ink-muted)] whitespace-nowrap">{sig.Sector}</td>
+                  <td className="py-2.5 px-3 text-right num text-[var(--ink)]">
                     ₹{sig.Close.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                   </td>
                   <td
-                    className={`py-2.5 px-4 text-right num text-xs ${
-                      sig.ret_5d >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
+                    className="py-2.5 px-3 text-right num"
+                    style={{ color: sig.ret_5d >= 0 ? 'var(--pos)' : 'var(--neg)' }}
                   >
                     {formatSignedPct(sig.ret_5d * 100)}
                   </td>
-                  <td className="py-2.5 px-4 text-right num text-xs text-slate-300">
+                  <td className="py-2.5 px-3 text-right num text-[var(--ink-secondary)]">
                     {sig.rsi_14.toFixed(1)}
                   </td>
                   <td
-                    className={`py-2.5 px-4 text-right num text-xs ${
-                      sig.rel_strength_nifty_20d >= 0 ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
+                    className="py-2.5 px-3 text-right num"
+                    style={{ color: sig.rel_strength_nifty_20d >= 0 ? 'var(--pos)' : 'var(--neg)' }}
                   >
                     {formatSignedPct(sig.rel_strength_nifty_20d * 100)}
                   </td>
-                  <td className="py-2.5 px-4 text-right num text-xs font-semibold text-slate-100">
+                  <td className="py-2.5 px-3 text-right num font-semibold text-[var(--ink)]">
                     {sig.pred_prob.toFixed(4)}
                   </td>
-                  <td className="py-2.5 px-5 text-xs font-medium whitespace-nowrap">
+                  <td className="py-2.5 px-4 font-medium whitespace-nowrap">
                     <span
-                      className={
-                        sig.signal === 'LONG'
-                          ? 'text-emerald-400'
-                          : sig.signal.includes('SHORT')
-                          ? 'text-rose-400'
-                          : 'text-slate-400'
-                      }
+                      style={{
+                        color:
+                          sig.signal === 'LONG'
+                            ? 'var(--pos)'
+                            : sig.signal.includes('SHORT')
+                            ? 'var(--neg)'
+                            : 'var(--ink-muted)',
+                      }}
                     >
                       {sig.signal}
                     </span>
@@ -321,7 +330,7 @@ export function RegimeTickersView({ summary }: RegimeTickersViewProps) {
             </tbody>
           </table>
         </div>
-      </section>
+      </div>
     </div>
   );
 }
