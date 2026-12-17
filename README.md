@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="outputs/reports/figures/nifty_pulse_hero.jpg" alt="Nifty Pulse quantitative research banner" width="100%" />
+<img src="public/figures/nifty_pulse_banner.jpg" alt="Nifty Pulse" width="100%" />
 
 **Can machine learning beat the Nifty 50 after costs?**<br>
 A reproducible, leakage-tested answer on 55 NSE stocks. Short answer: not yet, and here is exactly why.
