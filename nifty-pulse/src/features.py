@@ -18,6 +18,7 @@ import pandas as pd
 from src.config import (
     ALL_SECTORS,
     HORIZON_DAYS,
+    MIN_DELIVERY_COVERAGE_PCT,
     NIFTY50_SECTOR_MAP,
     UNIFIED_DATASET_PATH,
     ensure_directories,
@@ -114,6 +115,74 @@ NUMERIC_FEATURE_CATALOG: dict[str, dict[str, str]] = {
 }
 
 NUMERIC: list[str] = list(NUMERIC_FEATURE_CATALOG.keys())
+
+DELIVERY_NUMERIC_FEATURES: list[str] = [
+    "delivery_pct",
+    "delivery_zscore_20d",
+    "delivery_vol_divergence",
+    "market_delivery_breadth",
+    "cs_delivery_sector_rank",
+]
+DELIVERY_DUMMY_FEATURES: list[str] = ["has_delivery_data"]
+
+
+def select_active_model_features(
+    unified_df: pd.DataFrame,
+    numeric_cols: list[str],
+    dummies_cols: list[str],
+    exclude_unavailable_delivery: bool = True,
+    min_delivery_coverage_pct: float = MIN_DELIVERY_COVERAGE_PCT,
+) -> tuple[list[str], list[str], list[dict[str, Any]]]:
+    """Filter dead/zero-variance settlement features out of model inputs when NSE archive is blocked.
+
+    Returns `(active_numeric, active_dummies, excluded_features_ledger)` so callers never feed
+    neutral 0.0 placeholder columns into tree splits or feature-sampling budgets.
+    """
+    excluded: list[dict[str, Any]] = []
+    drop_set: set[str] = set()
+
+    if exclude_unavailable_delivery:
+        if "has_delivery_data" in unified_df.columns and len(unified_df) > 0:
+            cov_pct = float(unified_df["has_delivery_data"].mean() * 100.0)
+        else:
+            cov_pct = 0.0
+        if cov_pct < min_delivery_coverage_pct:
+            reason = (
+                "archive_blocked_403_zero_coverage"
+                if cov_pct == 0.0
+                else f"delivery_coverage_below_{min_delivery_coverage_pct:.1f}pct"
+            )
+            for col in (*DELIVERY_NUMERIC_FEATURES, *DELIVERY_DUMMY_FEATURES):
+                if col in numeric_cols or col in dummies_cols:
+                    drop_set.add(col)
+                    excluded.append(
+                        {
+                            "feature": col,
+                            "group": "NUMERIC" if col in numeric_cols else "DUMMIES",
+                            "coverage_pct": round(cov_pct, 2),
+                            "reason": reason,
+                        }
+                    )
+
+    # Also guard against any other strictly constant numeric feature (std == 0)
+    for col in numeric_cols:
+        if col in drop_set or col not in unified_df.columns:
+            continue
+        series = unified_df[col].dropna()
+        if len(series) == 0 or float(series.std()) == 0.0:
+            drop_set.add(col)
+            excluded.append(
+                {
+                    "feature": col,
+                    "group": "NUMERIC",
+                    "coverage_pct": round(float(len(series) / max(len(unified_df), 1) * 100.0), 2),
+                    "reason": "zero_variance",
+                }
+            )
+
+    active_numeric = [c for c in numeric_cols if c not in drop_set]
+    active_dummies = [c for c in dummies_cols if c not in drop_set]
+    return active_numeric, active_dummies, excluded
 
 
 def _is_nse_fo_expiry_week(dates: pd.Series) -> pd.Series:
@@ -543,6 +612,31 @@ def run_eda(
         for _, row in sector_counts.iterrows()
     ]
 
+    active_numeric, active_dummies, excluded_features = select_active_model_features(
+        unified_df, numeric_cols, dummies_cols, exclude_unavailable_delivery=True
+    )
+
+    # Histogram summaries for target distribution plotting (no fabricated data)
+    ret_vals = labeled["target_ret_5d"].clip(-0.15, 0.15).to_numpy(dtype=float) * 100.0
+    ex_vals = labeled["target_excess_ret_5d"].clip(-0.15, 0.15).to_numpy(dtype=float) * 100.0
+    ret_counts, ret_edges = np.histogram(ret_vals, bins=24, range=(-15.0, 15.0))
+    ex_counts, ex_edges = np.histogram(ex_vals, bins=24, range=(-15.0, 15.0))
+
+    # Top-12 active numeric feature-to-feature correlation matrix
+    top_corr_cols = [
+        c["feature"]
+        for c in correlations
+        if c["feature"] in active_numeric
+    ][:12]
+    if len(top_corr_cols) >= 2:
+        corr_df = labeled[top_corr_cols].corr().fillna(0.0).round(3)
+        corr_matrix = {
+            "features": top_corr_cols,
+            "values": corr_df.to_numpy(dtype=float).tolist(),
+        }
+    else:
+        corr_matrix = {"features": [], "values": []}
+
     return {
         "primary_target": target_col,
         "magnitude_target": MAGNITUDE_TARGET,
@@ -557,12 +651,21 @@ def run_eda(
             "DUMMIES": len(dummies_cols),
             "TO_PREDICT": len(TO_PREDICT),
             "TOTAL_MODEL_FEATURES": len(numeric_cols) + len(dummies_cols),
+            "ACTIVE_NUMERIC": len(active_numeric),
+            "ACTIVE_DUMMIES": len(active_dummies),
+            "ACTIVE_MODEL_FEATURES": len(active_numeric) + len(active_dummies),
+            "EXCLUDED_FEATURES": len(excluded_features),
         },
+        "excluded_features": excluded_features,
         "delivery_coverage": {
             "observed_rows": deliv_rows,
             "observed_trading_days": deliv_days,
             "coverage_pct": round(float(deliv_rows / max(len(unified_df), 1) * 100.0), 2),
-            "status": "live_partial_or_full" if deliv_rows > 0 else "archive_blocked_403_neutral_fallback",
+            "status": (
+                "live_partial_or_full"
+                if deliv_rows > 0
+                else "archive_blocked_403_excluded_from_model"
+            ),
         },
         "target_distribution": {
             "primary_target_positive_pct": round(pos_rate * 100.0, 2),
@@ -571,10 +674,23 @@ def run_eda(
             "target_ret_5d_mean_pct": round(float(ret_stats["mean"]) * 100.0, 3),
             "target_ret_5d_median_pct": round(float(ret_stats["50%"]) * 100.0, 3),
             "target_ret_5d_std_pct": round(float(ret_stats["std"]) * 100.0, 3),
+            "target_ret_5d_p05_pct": round(float(ret_stats["5%"]) * 100.0, 3),
+            "target_ret_5d_p95_pct": round(float(ret_stats["95%"]) * 100.0, 3),
             "target_excess_ret_5d_mean_pct": round(float(ex_stats["mean"]) * 100.0, 3),
             "target_excess_ret_5d_median_pct": round(float(ex_stats["50%"]) * 100.0, 3),
             "target_excess_ret_5d_std_pct": round(float(ex_stats["std"]) * 100.0, 3),
         },
+        "target_histograms": {
+            "target_ret_5d": {
+                "bin_edges_pct": [round(float(x), 2) for x in ret_edges.tolist()],
+                "counts": [int(c) for c in ret_counts.tolist()],
+            },
+            "target_excess_ret_5d": {
+                "bin_edges_pct": [round(float(x), 2) for x in ex_edges.tolist()],
+                "counts": [int(c) for c in ex_counts.tolist()],
+            },
+        },
+        "correlation_matrix": corr_matrix,
         "feature_correlations": correlations,
         "sector_summary": sector_summary,
     }

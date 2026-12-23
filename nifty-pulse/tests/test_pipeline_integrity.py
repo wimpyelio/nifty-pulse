@@ -19,16 +19,30 @@ if str(REPO_ROOT) not in sys.path:
 
 import src.data_download as data_download
 from src.config import INDIA_RISK_FREE_RATE, TRADING_DAYS_PER_YEAR
-from src.data_download import parse_nse_bhavdata_csv, parse_nse_mto_dat
-from src.features import NUMERIC, PRIMARY_TARGET, TO_PREDICT, build_unified_features
+from src.data_download import (
+    load_manual_delivery_csvs,
+    parse_nse_bhavdata_csv,
+    parse_nse_index_constituents_csv,
+    parse_nse_mto_dat,
+)
+from src.features import (
+    DELIVERY_DUMMY_FEATURES,
+    DELIVERY_NUMERIC_FEATURES,
+    NUMERIC,
+    PRIMARY_TARGET,
+    TO_PREDICT,
+    build_unified_features,
+    select_active_model_features,
+)
 from src.metrics import compute_benchmark_relative_metrics, compute_equity_metrics
-from src.models import split_chronological
+from src.models import build_prediction_error_audit, split_chronological
 from src.pipeline import predict_as_of, run_pipeline
 from src.strategies import (
     build_benchmark_equity,
     run_all_strategies,
     run_exact_capital_simulation,
     run_monte_carlo_slot_selection,
+    run_turnover_ablation,
 )
 
 
@@ -614,6 +628,194 @@ class TestPipelineIntegrity(unittest.TestCase):
 
         elapsed = time.monotonic() - t0
         self.assertLess(elapsed, timeout_seconds)
+
+    def test_select_active_model_features_excludes_unavailable_delivery(self) -> None:
+        """All 5 delivery features + has_delivery_data are excluded when blocked (0% coverage) and kept when valid."""
+        eq_no, bm_no, mc_no, dlv_empty = _make_synthetic_panel(n_days=260, include_delivery=False)
+        df_no, _, num_cols, dum_cols = build_unified_features(
+            eq_no, bm_no, mc_no, delivery_df=dlv_empty, save=False
+        )
+        act_num, act_dum, excluded = select_active_model_features(
+            df_no, num_cols, dum_cols, min_delivery_coverage_pct=5.0
+        )
+        excluded_names = {item["feature"] for item in excluded}
+        for col in (*DELIVERY_NUMERIC_FEATURES, *DELIVERY_DUMMY_FEATURES):
+            self.assertIn(col, excluded_names)
+            self.assertNotIn(col, act_num)
+            self.assertNotIn(col, act_dum)
+
+        eq_ok, bm_ok, mc_ok, dlv_ok = _make_synthetic_panel(n_days=260, include_delivery=True)
+        eq_ok["Sector"] = "Energy"
+        df_ok, _, num_cols_ok, dum_cols_ok = build_unified_features(
+            eq_ok, bm_ok, mc_ok, delivery_df=dlv_ok, save=False
+        )
+        act_num_ok, act_dum_ok, excluded_ok = select_active_model_features(
+            df_ok, num_cols_ok, dum_cols_ok, min_delivery_coverage_pct=5.0
+        )
+        excluded_ok_names = {item["feature"] for item in excluded_ok}
+        for col in DELIVERY_NUMERIC_FEATURES:
+            self.assertIn(col, act_num_ok)
+            self.assertNotIn(col, excluded_ok_names)
+        for col in DELIVERY_DUMMY_FEATURES:
+            self.assertIn(col, act_dum_ok)
+            self.assertNotIn(col, excluded_ok_names)
+
+    def test_turnover_hysteresis_and_retain_held_reduce_cost(self) -> None:
+        """Retaining continuing positions and adding rank hysteresis strictly reduce cost & churn vs legacy forced-churn."""
+        dates = pd.bdate_range("2025-01-01", periods=40)
+        tickers = [f"STK{i:02d}.NS" for i in range(25)]
+        rows = []
+        for d_idx, dt in enumerate(dates):
+            for t_idx, t in enumerate(tickers):
+                # Mild rank drift so top names swap edges around rank 10
+                drift = 0.03 * ((d_idx + t_idx) % 3 - 1) if 8 <= t_idx <= 13 else 0.0
+                score = 1.0 - t_idx * 0.025 + drift
+                rows.append(
+                    {
+                        "Date": dt,
+                        "Ticker": t,
+                        "Sector": "IT" if t_idx % 2 == 0 else "Financials",
+                        "Open": 100.0 + d_idx * 0.1,
+                        "High": 101.0 + d_idx * 0.1,
+                        "Low": 99.0 + d_idx * 0.1,
+                        "Close": 100.0 + d_idx * 0.1,
+                        "realized_vol_20d": 0.20,
+                        "india_vix_regime_z": 0.0,
+                        "nifty_close": 24000.0 + d_idx * 10.0,
+                        "nifty_sma50_ratio": 0.02,
+                        "target_ret_5d": 0.005,
+                        "target_excess_ret_5d": 0.001,
+                        "is_positive_growth_5d": 1.0,
+                        "beats_nifty_5d": 1.0,
+                        "fwd_min_ret_5d": -0.005,
+                        "pred_prob": 0.58 if t_idx < 12 else 0.44,
+                        "rank_score": score,
+                    }
+                )
+        panel = pd.DataFrame(rows)
+        bm = build_benchmark_equity(panel)
+
+        legacy = run_exact_capital_simulation(
+            panel, "prob_topk_momentum", holding_period_days=5, rank_exit_buffer=0, retain_held=False, benchmark_equity=bm
+        )
+        retain_b0 = run_exact_capital_simulation(
+            panel, "prob_topk_momentum", holding_period_days=5, rank_exit_buffer=0, retain_held=True, benchmark_equity=bm
+        )
+        retain_b10 = run_exact_capital_simulation(
+            panel, "prob_topk_momentum", holding_period_days=5, rank_exit_buffer=10, retain_held=True, benchmark_equity=bm
+        )
+
+        self.assertLess(retain_b0["metrics"]["total_cost_paid_inr"], legacy["metrics"]["total_cost_paid_inr"])
+        self.assertLess(retain_b10["metrics"]["total_cost_paid_inr"], retain_b0["metrics"]["total_cost_paid_inr"])
+        self.assertLess(retain_b10["metrics"]["total_trades"], legacy["metrics"]["total_trades"])
+        for res in (legacy, retain_b0, retain_b10):
+            self.assertLessEqual(res["metrics"]["max_reconciliation_err_inr"], 0.01)
+
+    def test_holding_period_sweep_and_turnover_ablation(self) -> None:
+        """run_turnover_ablation returns legacy baseline plus full holding x buffer grid with cost savings."""
+        dates = pd.bdate_range("2025-01-01", periods=45)
+        tickers = [f"STK{i:02d}.NS" for i in range(18)]
+        rng = np.random.default_rng(19)
+        rows = []
+        for d_idx, dt in enumerate(dates):
+            for t_idx, t in enumerate(tickers):
+                px = 200.0 * (1.0 + 0.001 * d_idx)
+                rows.append(
+                    {
+                        "Date": dt,
+                        "Ticker": t,
+                        "Sector": "Energy",
+                        "Open": px,
+                        "High": px * 1.01,
+                        "Low": px * 0.99,
+                        "Close": px,
+                        "realized_vol_20d": 0.22,
+                        "india_vix_regime_z": 0.1,
+                        "nifty_close": 23500.0 + d_idx * 12.0,
+                        "nifty_sma50_ratio": 0.01,
+                        "target_ret_5d": 0.004,
+                        "target_excess_ret_5d": 0.001,
+                        "is_positive_growth_5d": 1.0,
+                        "beats_nifty_5d": 1.0,
+                        "fwd_min_ret_5d": -0.004,
+                        "pred_prob": 0.56 if t_idx < 10 else 0.42,
+                        "rank_score": float(rng.uniform(0.3, 0.8)),
+                    }
+                )
+        panel = pd.DataFrame(rows)
+        ablation = run_turnover_ablation(
+            panel,
+            strategy_id="prob_topk_momentum",
+            holding_periods=[5, 10],
+            rank_exit_buffers=[0, 5],
+        )
+        self.assertEqual(len(ablation["rows"]), 5)  # 1 legacy + 2x2 grid
+        self.assertFalse(ablation["rows"][0]["retain_held"])
+        self.assertIn("Validation", ablation["selection_warning"])
+        for row in ablation["rows"]:
+            self.assertLessEqual(row["max_reconciliation_err_inr"], 0.01)
+            self.assertIsNotNone(row["net_sharpe"])
+        self.assertGreater(ablation["rows"][-1]["cost_saved_vs_legacy_inr"], 0.0)
+
+    def test_nse_index_constituents_csv_and_manual_delivery_loader(self) -> None:
+        """Official NIFTY index CSV parser maps sectors cleanly; manual delivery loader ingests dropped files."""
+        idx_csv = (
+            "Company Name,Industry,Symbol,Series,ISIN Code\n"
+            "Reliance Industries Ltd.,Oil Gas & Consumable Fuels,RELIANCE,EQ,INE002A01018\n"
+            "Infosys Ltd.,Information Technology,INFY,EQ,INE009A01021\n"
+            "HDFC Bank Ltd.,Financial Services,HDFCBANK,EQ,INE040A01034\n"
+            "Dummy BE,Textiles,DUMMYBE,BE,INE999A01010\n"
+        )
+        mapping = parse_nse_index_constituents_csv(idx_csv)
+        tickers, sector_map = mapping
+        self.assertEqual(sector_map["RELIANCE.NS"], "Energy")
+        self.assertEqual(sector_map["INFY.NS"], "IT")
+        self.assertEqual(sector_map["HDFCBANK.NS"], "Financials")
+        self.assertNotIn("DUMMYBE.NS", tickers)
+        self.assertNotIn("DUMMYBE.NS", sector_map)
+
+        with tempfile.TemporaryDirectory() as tmp_str:
+            man_dir = Path(tmp_str)
+            (man_dir / "sec_bhavdata_full_10122025.csv").write_text(
+                "SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, LAST_PRICE, "
+                "CLOSE_PRICE, AVG_PRICE, TTL_TRD_QNTY, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER\n"
+                "RELIANCE, EQ, 10-Dec-2025, 1300, 1305, 1315, 1298, 1310, 1310, 1308, 1000000, 13080, 50000, 580000, 58.00\n",
+                encoding="utf-8",
+            )
+            dlv_df = load_manual_delivery_csvs(manual_dir=man_dir)
+            self.assertEqual(len(dlv_df), 1)
+            self.assertAlmostEqual(float(dlv_df["delivery_pct"].iloc[0]), 0.58, places=6)
+
+    def test_prediction_error_audit_structure_and_calibration(self) -> None:
+        """build_prediction_error_audit emits top FP/FN examples, sector error rates, and calibration bins."""
+        rng = np.random.default_rng(5)
+        n = 60
+        df = pd.DataFrame(
+            {
+                "Date": pd.bdate_range("2025-01-01", periods=n),
+                "Ticker": [f"T{i % 6}.NS" for i in range(n)],
+                "Sector": ["IT" if i % 2 == 0 else "Financials" for i in range(n)],
+                "pred_prob": np.linspace(0.25, 0.78, n),
+                "beats_nifty_5d": rng.integers(0, 2, size=n).astype(float),
+                "target_ret_5d": rng.normal(0.0, 0.03, size=n),
+                "target_excess_ret_5d": rng.normal(0.0, 0.025, size=n),
+                "india_vix_regime_z": rng.normal(0.0, 1.0, size=n),
+            }
+        )
+        audit = build_prediction_error_audit(
+            df,
+            df["pred_prob"].to_numpy(),
+            threshold=0.50,
+            max_examples=5,
+        )
+        self.assertIn("false_positives", audit)
+        self.assertIn("false_negatives", audit)
+        self.assertIn("sector_error_rates", audit)
+        self.assertIn("calibration_bins", audit)
+        self.assertLessEqual(len(audit["false_positives"]), 5)
+        self.assertLessEqual(len(audit["false_negatives"]), 5)
+        self.assertGreaterEqual(len(audit["sector_error_rates"]), 2)
+        self.assertGreaterEqual(len(audit["calibration_bins"]), 5)
 
 
 if __name__ == "__main__":

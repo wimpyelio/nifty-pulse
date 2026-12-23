@@ -25,13 +25,17 @@ from src.config import (
     INCREMENTAL_OVERLAP_DAYS,
     MACRO_TICKERS,
     MIN_HISTORY_DAYS,
+    NSE_INDEX_CSV_URLS,
     NSE_TICKERS,
     RAW_BENCHMARK_PATH,
+    RAW_DATA_DIR,
+    RAW_DELIVERY_MANUAL_DIR,
     RAW_DELIVERY_PATH,
     RAW_EQUITIES_PATH,
     RAW_MACRO_PATH,
     RAW_WORLDBANK_PATH,
     UNIVERSE_SECTOR_MAP,
+    UNIVERSE_TIER_DEFAULT,
     WORLDBANK_INDICATORS,
     ensure_directories,
 )
@@ -45,6 +49,120 @@ DELIVERY_COLUMNS: list[str] = [
     "deliverable_qty",
     "delivery_pct",
 ]
+
+
+NSE_INDUSTRY_TO_BUCKET: dict[str, str] = {
+    "FINANCIAL SERVICES": "Financials",
+    "INFORMATION TECHNOLOGY": "IT",
+    "OIL GAS & CONSUMABLE FUELS": "Energy",
+    "POWER": "Energy",
+    "FAST MOVING CONSUMER GOODS": "Consumer",
+    "CONSUMER DURABLES": "Consumer",
+    "CONSUMER SERVICES": "Consumer",
+    "CHEMICALS": "Consumer",
+    "TEXTILES": "Consumer",
+    "AUTOMOBILE AND AUTO COMPONENTS": "Auto",
+    "HEALTHCARE": "Pharma",
+    "METALS & MINING": "Metals",
+    "CONSTRUCTION": "Infra",
+    "CONSTRUCTION MATERIALS": "Infra",
+    "CAPITAL GOODS": "Infra",
+    "REALTY": "Infra",
+    "SERVICES": "Infra",
+    "FOREST MATERIALS": "Infra",
+    "TELECOMMUNICATION": "Telecom",
+    "MEDIA ENTERTAINMENT & PUBLICATION": "Telecom",
+    "DIVERSIFIED": "Infra",
+}
+
+
+def parse_nse_index_constituents_csv(csv_text: str) -> tuple[list[str], dict[str, str]]:
+    """Parse official NIFTY Indices constituent CSV (`Symbol`, `Industry`) into `.NS` tickers and sector map."""
+    if not csv_text or "Symbol" not in csv_text:
+        return [], {}
+    df = pd.read_csv(io.StringIO(csv_text))
+    col_map = {str(c).strip().upper(): c for c in df.columns}
+    if "SYMBOL" not in col_map:
+        return [], {}
+    sym_col = col_map["SYMBOL"]
+    ind_col = col_map.get("INDUSTRY")
+    series_col = col_map.get("SERIES")
+
+    tickers: list[str] = []
+    sector_map: dict[str, str] = {}
+    for _, row in df.iterrows():
+        if series_col is not None and str(row[series_col]).strip().upper() not in {"EQ", "BE", ""}:
+            continue
+        sym = str(row[sym_col]).strip().upper()
+        if not sym or sym.startswith("DUMMY") or sym == "NAN":
+            continue
+        ticker = f"{sym}.NS"
+        if ticker in UNIVERSE_SECTOR_MAP:
+            bucket = UNIVERSE_SECTOR_MAP[ticker]
+        elif ind_col is not None:
+            raw_ind = str(row[ind_col]).strip().upper()
+            bucket = NSE_INDUSTRY_TO_BUCKET.get(raw_ind, "Infra")
+        else:
+            bucket = "Infra"
+        tickers.append(ticker)
+        sector_map[ticker] = bucket
+
+    unique_tickers = sorted(set(tickers))
+    return unique_tickers, {t: sector_map[t] for t in unique_tickers}
+
+
+def load_nse_index_constituents(
+    tier: str = UNIVERSE_TIER_DEFAULT,
+    local_csv_path: Path | None = None,
+) -> tuple[list[str], dict[str, str]]:
+    """Resolve NSE equity universe for `core55`, `nifty200`, or `nifty500` tiers.
+
+    For `nifty200`/`nifty500`, reads a local CSV (`local_csv_path` or
+    `data/raw/ind_<tier>list.csv`) first, then attempts the free official
+    NIFTY Indices constituent CSV endpoint. Raises `RuntimeError` rather than
+    silently shrinking the universe if neither local CSV nor network succeeds.
+    """
+    norm_tier = tier.strip().lower()
+    if norm_tier == "core55":
+        return list(NSE_TICKERS), dict(UNIVERSE_SECTOR_MAP)
+    if norm_tier not in NSE_INDEX_CSV_URLS:
+        raise ValueError(f"Unsupported universe tier '{tier}'. Choose from: core55, nifty200, nifty500.")
+
+    ensure_directories()
+    csv_cache = local_csv_path or (RAW_DATA_DIR / f"ind_{norm_tier}list.csv")
+    if csv_cache.exists():
+        text = csv_cache.read_text(encoding="utf-8", errors="ignore")
+        tickers, sec_map = parse_nse_index_constituents_csv(text)
+        if tickers:
+            UNIVERSE_SECTOR_MAP.update(sec_map)
+            logger.info("Loaded %d constituents for tier=%s from local CSV %s", len(tickers), norm_tier, csv_cache)
+            return tickers, sec_map
+
+    url = NSE_INDEX_CSV_URLS[norm_tier]
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+            "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        ),
+        "Accept": "text/csv,*/*;q=0.8",
+        "Referer": "https://www.niftyindices.com/",
+    }
+    try:
+        resp = requests.get(url, headers=headers, timeout=15)
+        resp.raise_for_status()
+        tickers, sec_map = parse_nse_index_constituents_csv(resp.text)
+        if tickers:
+            csv_cache.write_text(resp.text, encoding="utf-8")
+            UNIVERSE_SECTOR_MAP.update(sec_map)
+            logger.info("Downloaded & cached %d constituents for tier=%s from %s", len(tickers), norm_tier, url)
+            return tickers, sec_map
+    except Exception as exc:
+        logger.warning("Failed to fetch constituent CSV for %s from %s: %s", norm_tier, url, exc)
+
+    raise RuntimeError(
+        f"Could not load NSE constituent list for tier='{norm_tier}'. "
+        f"Download the official CSV from {url} and save it to {csv_cache}, then re-run."
+    )
 
 
 def _empty_delivery_frame() -> pd.DataFrame:
@@ -150,6 +268,51 @@ def parse_nse_mto_dat(
     if not rows:
         return _empty_delivery_frame()
     return pd.DataFrame(rows).drop_duplicates(subset=["Date", "Ticker"], keep="last").reset_index(drop=True)
+
+
+def load_manual_delivery_csvs(
+    manual_dir: Path = RAW_DELIVERY_MANUAL_DIR,
+    allowed_symbols: set[str] | None = None,
+) -> pd.DataFrame:
+    """Ingest user-supplied NSE `sec_bhavdata_full_DDMMYYYY.csv` or `MTO_DDMMYYYY.DAT` files.
+
+    Provides a zero-WAF alternative when Akamai blocks automated HTTP requests to `nseindia.com`.
+    """
+    import re
+
+    if not manual_dir.exists():
+        return _empty_delivery_frame()
+
+    frames: list[pd.DataFrame] = []
+    for path in sorted(manual_dir.iterdir()):
+        if not path.is_file():
+            continue
+        match = re.search(r"(\d{2})(\d{2})(\d{4})", path.name)
+        if not match:
+            continue
+        dd, mm, yyyy = match.groups()
+        try:
+            trade_dt = pd.Timestamp(f"{yyyy}-{mm}-{dd}")
+        except ValueError:
+            continue
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        if path.suffix.lower() == ".csv":
+            parsed = parse_nse_bhavdata_csv(text, trade_dt, allowed_symbols)
+        elif path.suffix.lower() == ".dat":
+            parsed = parse_nse_mto_dat(text, trade_dt, allowed_symbols)
+        else:
+            parsed = _empty_delivery_frame()
+        if not parsed.empty:
+            frames.append(parsed)
+
+    if not frames:
+        return _empty_delivery_frame()
+    return (
+        pd.concat(frames, ignore_index=True)
+        .drop_duplicates(subset=["Date", "Ticker"], keep="last")
+        .sort_values(["Date", "Ticker"])
+        .reset_index(drop=True)
+    )
 
 
 def _clean_single_ohlcv(df: pd.DataFrame, ticker: str) -> pd.DataFrame:
@@ -264,10 +427,14 @@ def download_equities(
     start_date: str = DATA_START_DATE,
     incremental: bool = False,
     cache_path: Path = RAW_EQUITIES_PATH,
+    universe_tier: str = UNIVERSE_TIER_DEFAULT,
 ) -> pd.DataFrame:
     """Download historical or incremental NSE equities OHLCV data and cache to parquet."""
     ensure_directories()
-    universe = tickers or NSE_TICKERS
+    if tickers is not None:
+        universe = tickers
+    else:
+        universe, _ = load_nse_index_constituents(tier=universe_tier)
 
     existing_df = pd.DataFrame()
     fetch_start = start_date
@@ -284,10 +451,15 @@ def download_equities(
                 last_date.strftime("%Y-%m-%d"),
             )
 
-    logger.info("Downloading %d NSE tickers from %s via yfinance...", len(universe), fetch_start)
-    # Batch in chunks of 20 to avoid Yahoo Finance rate spikes
+    logger.info(
+        "Downloading %d NSE tickers (tier=%s) from %s via yfinance...",
+        len(universe),
+        universe_tier,
+        fetch_start,
+    )
+    # Use larger batches for Nifty 200 / Nifty 500 to keep request count bounded
     chunks: list[pd.DataFrame] = []
-    batch_size = 20
+    batch_size = 50 if len(universe) > 100 else 20
     for idx in range(0, len(universe), batch_size):
         batch = universe[idx : idx + batch_size]
         part = _download_yf_batch(batch, start_date=fetch_start)
@@ -580,7 +752,8 @@ def download_delivery_volume(
                     )
                     break
 
-    parts = [df for df in (existing_df, *fetched_frames) if not df.empty]
+    manual_df = load_manual_delivery_csvs(allowed_symbols=allowed_symbols)
+    parts = [df for df in (existing_df, manual_df, *fetched_frames) if not df.empty]
     if parts:
         combined = (
             pd.concat(parts, ignore_index=True)
@@ -624,10 +797,12 @@ def load_all_data(
     mode: Literal["live", "offline"] = "offline",
     incremental: bool = False,
     as_of_date: str | None = None,
+    universe_tier: str = UNIVERSE_TIER_DEFAULT,
 ) -> dict[str, pd.DataFrame]:
     """Load equities, Nifty 50 benchmark, cross-asset macro, World Bank, and NSE delivery data.
 
-    In `offline` mode, reads directly from local cached parquet files with zero network calls.
+    In `offline` mode, reads directly from local cached parquet files (plus any manual delivery
+    drop-in CSVs under `data/raw/nse_delivery_manual/`) with zero network calls.
     In `live` mode, downloads fresh (or incremental) data from Yahoo Finance, World Bank, and NSE archives.
     When `as_of_date` is specified, strictly filters every dataset to Date <= as_of_date.
     """
@@ -653,6 +828,14 @@ def load_all_data(
             if RAW_DELIVERY_PATH.exists()
             else _empty_delivery_frame()
         )
+        manual_dlv = load_manual_delivery_csvs()
+        if not manual_dlv.empty:
+            delivery_df = (
+                pd.concat([delivery_df, manual_dlv], ignore_index=True)
+                .drop_duplicates(subset=["Date", "Ticker"], keep="last")
+                .sort_values(["Date", "Ticker"])
+                .reset_index(drop=True)
+            )
         data = {
             "equities": pd.read_parquet(RAW_EQUITIES_PATH),
             "benchmark": pd.read_parquet(RAW_BENCHMARK_PATH),
@@ -662,7 +845,7 @@ def load_all_data(
         }
         return _apply_as_of_cutoff(data, as_of_date)
 
-    eq_df = download_equities(incremental=incremental)
+    eq_df = download_equities(incremental=incremental, universe_tier=universe_tier)
     bm_df = download_benchmark(incremental=incremental)
     mc_df = download_macro_cross_assets(incremental=incremental)
     wb_df = download_worldbank_india_macro()

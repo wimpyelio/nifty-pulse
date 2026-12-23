@@ -1,32 +1,7 @@
 @import "tailwindcss";
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Self-hosted editorial typography (zero external font requests) */
-@font-face {
-  font-family: "Fraunces";
-  src: url("/fonts/fraunces-600.woff2") format("woff2");
-  font-weight: 600;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Fraunces";
-  src: url("/fonts/fraunces-700.woff2") format("woff2");
-  font-weight: 700;
-  font-style: normal;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Fraunces Fallback";
-  src: local("Georgia"), local("Times New Roman");
-  size-adjust: 103%;
-  ascent-override: 96%;
-  descent-override: 24%;
-  line-gap-override: 0%;
-}
-
+/* Self-hosted geometric sans + tabular mono typography (zero external font requests) */
 @font-face {
   font-family: "DM Sans";
   src: url("/fonts/dm-sans-400.woff2") format("woff2");
@@ -85,62 +60,139 @@
 }
 
 @theme {
-  --font-display: "Fraunces", "Fraunces Fallback", Georgia, serif;
-  --font-sans: "DM Sans", "DM Sans Fallback", system-ui, -apple-system, sans-serif;
+  --font-display: "DM Sans", "DM Sans Fallback", "Helvetica Neue", Arial, system-ui, sans-serif;
+  --font-sans: "DM Sans", "DM Sans Fallback", "Helvetica Neue", Arial, system-ui, sans-serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 :root {
-  --bg: #FAF9F6;
-  --surface: #FFFFFF;
-  --surface-subtle: #F3F1EB;
-  --ink: #171717;
-  --ink-secondary: #3B3A36;
-  --ink-muted: #57534E;
-  --rule: #E2DFD7;
-  --rule-strong: #B8B2A5;
-  --accent: #1E3A5F;
-  --accent-ink: #FAF9F6;
-  --accent-tint: rgba(30, 58, 95, 0.08);
-  --pos: #14532D;
-  --neg: #881337;
-  --pos-heat-1: rgba(20, 83, 45, 0.07);
-  --pos-heat-2: rgba(20, 83, 45, 0.14);
-  --pos-heat-3: rgba(20, 83, 45, 0.23);
-  --neg-heat-1: rgba(136, 19, 55, 0.07);
-  --neg-heat-2: rgba(136, 19, 55, 0.14);
-  --neg-heat-3: rgba(136, 19, 55, 0.22);
-  --chart-bench: #6B7280;
-  --chart-ls: #1E3A5F;
-  --chart-topk: #15803D;
-  --chart-vol: #B45309;
+  /* Warm paper canvas & tactile neutral surfaces */
+  --bg: #f7f5f0;
+  --bg-deep: #f2efe8;
+  --surface: #fdfcf9;
+  --surface-subtle: #efebe3;
+  --surface-warm: #fbf4dc;
+  --surface-warm-border: #e5d28e;
+  --field: #ffffff;
+
+  /* Charcoal ink scale */
+  --ink: #2a2723;
+  --ink-secondary: #4d4943;
+  --ink-muted: #656159;
+  --ink-faint: #8a847a;
+
+  /* Hairline edges & soft tactile elevation */
+  --rule: rgba(42, 39, 35, 0.13);
+  --rule-strong: rgba(42, 39, 35, 0.24);
+  --hover: rgba(42, 39, 35, 0.045);
+  --active-bg: #2a2723;
+  --active-fg: #fdfcf9;
+
+  /* Signature accent & highlight */
+  --highlight: #f6dc84;
+  --highlight-ink: #2a2723;
+  --accent: #2c4ad8;
+  --accent-ink: #ffffff;
+  --accent-tint: rgba(44, 74, 216, 0.09);
+
+  /* Pastel module tile palette */
+  --tile-blue: #a9b5ef;
+  --tile-coral: #f3b1a8;
+  --tile-acid: #d6ecaa;
+  --tile-yellow: #f6dc84;
+  --tile-lavender: #d2c9f0;
+  --tile-mint: #aee3c6;
+  --tile-peach: #f4c79a;
+  --tile-cyan: #a8dde3;
+  --tile-ink: #1e1c19;
+
+  /* Semantic financial outcomes (colorblind-safe paired with signs) */
+  --pos: #126b40;
+  --neg: #b42318;
+  --pos-heat-1: rgba(18, 107, 64, 0.08);
+  --pos-heat-2: rgba(18, 107, 64, 0.16);
+  --pos-heat-3: rgba(18, 107, 64, 0.26);
+  --neg-heat-1: rgba(180, 35, 24, 0.08);
+  --neg-heat-2: rgba(180, 35, 24, 0.15);
+  --neg-heat-3: rgba(180, 35, 24, 0.24);
+
+  /* Chart series */
+  --chart-bench: #6e6a62;
+  --chart-ls: #2c4ad8;
+  --chart-topk: #126b40;
+  --chart-vol: #b45309;
+
+  /* Motion & shadows */
+  --sh-sm: 0 1px 2px rgba(42, 39, 35, 0.06);
+  --sh-md: 0 1px 2px rgba(42, 39, 35, 0.05), 0 6px 18px rgba(42, 39, 35, 0.06);
+  --sh-lg: 0 4px 12px rgba(42, 39, 35, 0.08), 0 18px 40px rgba(42, 39, 35, 0.12);
+  --ease-ui: cubic-bezier(0.2, 0.8, 0.2, 1);
+
   color-scheme: light;
 }
 
 .dark {
-  --bg: #0D0F12;
-  --surface: #13161B;
-  --surface-subtle: #1A1E25;
-  --ink: #EAEAE6;
-  --ink-secondary: #C5C7CC;
-  --ink-muted: #989BA3;
-  --rule: #252A33;
-  --rule-strong: #3B4250;
-  --accent: #7BA6D9;
-  --accent-ink: #0D0F12;
-  --accent-tint: rgba(123, 166, 217, 0.14);
-  --pos: #4ADE80;
-  --neg: #FB7185;
-  --pos-heat-1: rgba(74, 222, 128, 0.08);
-  --pos-heat-2: rgba(74, 222, 128, 0.16);
-  --pos-heat-3: rgba(74, 222, 128, 0.25);
-  --neg-heat-1: rgba(251, 113, 133, 0.08);
-  --neg-heat-2: rgba(251, 113, 133, 0.16);
-  --neg-heat-3: rgba(251, 113, 133, 0.25);
-  --chart-bench: #94A3B8;
-  --chart-ls: #7BA6D9;
-  --chart-topk: #4ADE80;
-  --chart-vol: #EAB308;
+  /* Warm obsidian canvas & elevated dark cards */
+  --bg: #161513;
+  --bg-deep: #12110f;
+  --surface: #1e1c19;
+  --surface-subtle: #282520;
+  --surface-warm: #2a2518;
+  --surface-warm-border: #66582c;
+  --field: #161513;
+
+  /* Warm alabaster ink scale */
+  --ink: #f2efe8;
+  --ink-secondary: #cfcac0;
+  --ink-muted: #a6a095;
+  --ink-faint: #7d776d;
+
+  /* Subtle dark edges */
+  --rule: rgba(242, 239, 232, 0.11);
+  --rule-strong: rgba(242, 239, 232, 0.22);
+  --hover: rgba(242, 239, 232, 0.055);
+  --active-bg: #f2efe8;
+  --active-fg: #161513;
+
+  /* Signature accent & highlight */
+  --highlight: #f6dc84;
+  --highlight-ink: #1a1814;
+  --accent: #86a5ff;
+  --accent-ink: #111622;
+  --accent-tint: rgba(134, 165, 255, 0.15);
+
+  /* Pastel tiles stay crisp on dark canvas with dark glyph ink */
+  --tile-blue: #9aa8e8;
+  --tile-coral: #eaa59c;
+  --tile-acid: #c8e09a;
+  --tile-yellow: #f0d473;
+  --tile-lavender: #c4bae6;
+  --tile-mint: #9cd6b7;
+  --tile-peach: #e8b88a;
+  --tile-cyan: #96d1d8;
+  --tile-ink: #181612;
+
+  /* Semantic financial outcomes */
+  --pos: #52d191;
+  --neg: #f98276;
+  --pos-heat-1: rgba(82, 209, 145, 0.10);
+  --pos-heat-2: rgba(82, 209, 145, 0.19);
+  --pos-heat-3: rgba(82, 209, 145, 0.28);
+  --neg-heat-1: rgba(249, 130, 118, 0.10);
+  --neg-heat-2: rgba(249, 130, 118, 0.19);
+  --neg-heat-3: rgba(249, 130, 118, 0.28);
+
+  /* Chart series */
+  --chart-bench: #9e988d;
+  --chart-ls: #86a5ff;
+  --chart-topk: #52d191;
+  --chart-vol: #f0c259;
+
+  /* Shadows */
+  --sh-sm: 0 1px 2px rgba(0, 0, 0, 0.32);
+  --sh-md: 0 2px 6px rgba(0, 0, 0, 0.28), 0 10px 24px rgba(0, 0, 0, 0.28);
+  --sh-lg: 0 8px 20px rgba(0, 0, 0, 0.42), 0 24px 48px rgba(0, 0, 0, 0.48);
+
   color-scheme: dark;
 }
 
@@ -157,11 +209,11 @@
   body {
     background-color: var(--bg);
     color: var(--ink);
-    line-height: 1.65;
+    line-height: 1.55;
   }
 
   .dark body {
-    letter-spacing: 0.008em;
+    letter-spacing: 0.006em;
   }
 
   h1, h2, h3, h4 {
@@ -175,7 +227,6 @@
     font-variant-numeric: tabular-nums;
   }
 
-  /* Subtle editorial scrollbars synced to theme tokens */
   ::-webkit-scrollbar {
     width: 8px;
     height: 8px;
@@ -187,6 +238,39 @@
     background: var(--rule-strong);
     border-radius: 4px;
   }
+}
+
+.jk-card {
+  background-color: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  box-shadow: var(--sh-sm);
+}
+
+.jk-interactive {
+  transition: transform 150ms var(--ease-ui), border-color 150ms var(--ease-ui), background-color 150ms var(--ease-ui), box-shadow 150ms var(--ease-ui);
+}
+
+.jk-interactive:hover {
+  border-color: var(--rule-strong);
+}
+
+.jk-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  height: 1.35rem;
+  padding: 0 0.35rem;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--ink-muted);
+  background-color: var(--surface);
+  border: 1px solid var(--rule-strong);
+  border-radius: 5px;
+  box-shadow: 0 1px 0 var(--rule);
 }
 
 .sticky-col {

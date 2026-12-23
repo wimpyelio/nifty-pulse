@@ -59,6 +59,34 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="When used with --as-of, score signals using saved model artifact without retraining.",
     )
+    parser.add_argument(
+        "--universe",
+        choices=("core55", "nifty200", "nifty500"),
+        default="core55",
+        help="NSE equity universe tier (default: core55; nifty500 targets >1.2M daily rows).",
+    )
+    parser.add_argument(
+        "--holding-period",
+        type=int,
+        default=5,
+        help="Trading days between portfolio rebalances (e.g., 5, 10, 15, 20).",
+    )
+    parser.add_argument(
+        "--rank-exit-buffer",
+        type=int,
+        default=0,
+        help="Hysteresis buffer: retain held stocks while ranked in Top (K + buffer).",
+    )
+    parser.add_argument(
+        "--legacy-forced-churn",
+        action="store_true",
+        help="Reproduce legacy forced exit+re-buy cadence at every rebalance for before/after comparison.",
+    )
+    parser.add_argument(
+        "--keep-unavailable-delivery",
+        action="store_true",
+        help="Keep 0-variance/blocked NSE delivery columns in model inputs instead of excluding them.",
+    )
     return parser.parse_args()
 
 
@@ -75,7 +103,12 @@ def main() -> int:
     if args.predict_only:
         if not args.as_of:
             raise SystemExit("--predict-only requires --as-of YYYY-MM-DD.")
-        res = predict_as_of(as_of_date=args.as_of, mode=mode, save_outputs=True)
+        res = predict_as_of(
+            as_of_date=args.as_of,
+            mode=mode,
+            universe_tier=args.universe,
+            save_outputs=True,
+        )
         sigs = res["latest_signals_df"]
         print(f"\n=== Nifty Pulse As-Of Inference ({res['latest_signals_date']}) ===")
         if not sigs.empty:
@@ -88,6 +121,11 @@ def main() -> int:
         incremental=args.incremental,
         skip_tuning=args.skip_tuning,
         as_of_date=args.as_of,
+        universe_tier=args.universe,
+        holding_period_days=args.holding_period,
+        rank_exit_buffer=args.rank_exit_buffer,
+        retain_held=not args.legacy_forced_churn,
+        exclude_unavailable_delivery=not args.keep_unavailable_delivery,
         run_monte_carlo=not args.no_monte_carlo,
     )
 

@@ -180,6 +180,12 @@ export interface PipelineSummary {
       target_ret_5d_p05_pct: number;
       target_ret_5d_p95_pct: number;
     };
+    delivery_coverage?: {
+      observed_rows: number;
+      observed_trading_days: number;
+      coverage_pct: number;
+      status: string;
+    };
     feature_correlations: FeatureCorrelation[];
     sector_summary: Array<{
       sector: string;

@@ -18,6 +18,8 @@ interface RiskMatrixViewProps {
   summary: PipelineSummary;
   dateRange: DateRangeOption;
   onDateRangeChange: (next: DateRangeOption) => void;
+  favorites?: ReadonlyArray<string>;
+  onTogglePin?: (sectionId: string) => void;
 }
 
 const MONTH_LABELS = [
@@ -107,6 +109,8 @@ export function RiskMatrixView({
   summary,
   dateRange,
   onDateRangeChange,
+  favorites = [],
+  onTogglePin,
 }: RiskMatrixViewProps) {
   const [windowScope, setWindowScope] = useState<'full' | 'filtered'>('full');
   const [calendarSeriesKey, setCalendarSeriesKey] = useState<SeriesKey>(
@@ -180,6 +184,8 @@ export function RiskMatrixView({
         number="04"
         title="Risk Matrix & Correlations"
         description="Client-side historical 95% Daily VaR, Conditional VaR (Expected Shortfall), Sortino, Calmar, drawdown streaks, market beta, and pairwise daily return correlations computed over the executed out-of-sample equity series."
+        isPinned={favorites.includes('risk-matrix')}
+        onTogglePin={onTogglePin}
       >
         <div className="max-w-[1060px] space-y-6">
           {/* Scope Selector */}
@@ -442,6 +448,8 @@ export function RiskMatrixView({
         number="05"
         title="Monthly Returns Calendar"
         description="Year × Month compounding grid across the 2024–2026 out-of-sample test period. Switch between strategies or inspect excess return relative to Nifty 50."
+        isPinned={favorites.includes('calendar')}
+        onTogglePin={onTogglePin}
       >
         <div className="max-w-[1060px] space-y-4">
           {/* Controls */}

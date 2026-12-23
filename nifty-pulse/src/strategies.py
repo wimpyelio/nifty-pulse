@@ -19,6 +19,7 @@ import pandas as pd
 
 from src.config import (
     HOLDING_PERIOD_DAYS,
+    HOLDING_PERIOD_GRID,
     INDIA_RISK_FREE_RATE,
     INITIAL_CAPITAL_INR,
     KILL_SWITCH_MIN_BREADTH,
@@ -28,6 +29,8 @@ from src.config import (
     MAX_CONCURRENT_POSITIONS,
     MONTE_CARLO_RUNS,
     RANDOM_SEED,
+    RANK_EXIT_BUFFER_DEFAULT,
+    RANK_EXIT_BUFFER_GRID,
     SIMULATIONS_DIR,
     STOP_LOSS_PCT,
     TOP_K_POSITIONS,
@@ -86,14 +89,19 @@ def run_vectorized_simulation(
     allocation_mode: Literal["ranked", "threshold"] = "ranked",
     cash_rate_annual: float = INDIA_RISK_FREE_RATE,
     kill_switch_min_breadth: int = KILL_SWITCH_MIN_BREADTH,
+    holding_period_days: int = HOLDING_PERIOD_DAYS,
+    rank_exit_buffer: int = RANK_EXIT_BUFFER_DEFAULT,
+    retain_held: bool = True,
     benchmark_equity: pd.Series | None = None,
     gross_cagr_pct: float | None = None,
 ) -> dict[str, Any]:
-    """Fast vectorized simulation with idle cash earning `cash_rate_annual`."""
+    """Fast vectorized simulation with idle cash earning `cash_rate_annual` and optional rank hysteresis."""
+    hold_days = max(1, int(holding_period_days))
+    exit_buf = max(0, int(rank_exit_buffer))
     df = test_pred_df.sort_values(["Date", "Ticker"]).copy()
     score_col = "rank_score" if "rank_score" in df.columns else "pred_prob"
     dates = sorted(df["Date"].unique())
-    rebalance_dates = set(dates[::HOLDING_PERIOD_DAYS])
+    rebalance_dates = set(dates[::hold_days])
     round_trip_cost = (2.0 * cost_bps_per_side) / 10_000.0
     daily_rf = cash_rate_annual / float(TRADING_DAYS_PER_YEAR)
 
@@ -113,21 +121,63 @@ def run_vectorized_simulation(
 
             qual_longs = day_slice[day_slice["pred_prob"] >= threshold]
             breadth_ok = len(qual_longs) >= kill_switch_min_breadth
+            held_longs = list(current_w[current_w > 1e-9].index)
+            held_shorts = list(current_w[current_w < -1e-9].index)
+
+            def _select_with_hysteresis(
+                pool: pd.DataFrame,
+                held: list[str],
+                k: int,
+                ascending: bool = False,
+            ) -> pd.DataFrame:
+                if pool.empty or k <= 0:
+                    return pool.iloc[0:0]
+                if retain_held and exit_buf > 0 and held:
+                    keep_zone = (
+                        pool.nsmallest(k + exit_buf, score_col)
+                        if ascending
+                        else pool.nlargest(k + exit_buf, score_col)
+                    )
+                    kept = keep_zone[keep_zone["Ticker"].isin(held)]
+                    kept = (
+                        kept.nsmallest(k, score_col)
+                        if ascending
+                        else kept.nlargest(k, score_col)
+                    )
+                    need = k - len(kept)
+                    if need > 0:
+                        rem = pool[~pool["Ticker"].isin(kept["Ticker"])]
+                        added = (
+                            rem.nsmallest(need, score_col)
+                            if ascending
+                            else rem.nlargest(need, score_col)
+                        )
+                        return pd.concat([kept, added], ignore_index=True)
+                    return kept
+                return pool.nsmallest(k, score_col) if ascending else pool.nlargest(k, score_col)
 
             if strategy_id == "prob_topk_momentum":
                 if allocation_mode == "ranked":
-                    elig = day_slice.nlargest(TOP_K_POSITIONS, score_col) if breadth_ok else day_slice.iloc[0:0]
+                    elig = (
+                        _select_with_hysteresis(day_slice, held_longs, TOP_K_POSITIONS, ascending=False)
+                        if breadth_ok
+                        else day_slice.iloc[0:0]
+                    )
                 else:
-                    elig = qual_longs.nlargest(TOP_K_POSITIONS, score_col)
+                    elig = _select_with_hysteresis(qual_longs, held_longs, TOP_K_POSITIONS, ascending=False)
                 if not elig.empty:
                     w_val = 1.0 / float(TOP_K_POSITIONS)
                     new_w.loc[elig["Ticker"].values] = w_val
 
             elif strategy_id == "vol_filtered_risk_managed":
                 if allocation_mode == "ranked":
-                    elig = day_slice.nlargest(MAX_CONCURRENT_POSITIONS, score_col) if breadth_ok else day_slice.iloc[0:0]
+                    elig = (
+                        _select_with_hysteresis(day_slice, held_longs, MAX_CONCURRENT_POSITIONS, ascending=False)
+                        if breadth_ok
+                        else day_slice.iloc[0:0]
+                    )
                 else:
-                    elig = qual_longs.nlargest(MAX_CONCURRENT_POSITIONS, score_col)
+                    elig = _select_with_hysteresis(qual_longs, held_longs, MAX_CONCURRENT_POSITIONS, ascending=False)
                     if len(elig) < kill_switch_min_breadth:
                         elig = elig.iloc[0:0]
                 if not elig.empty:
@@ -140,19 +190,19 @@ def run_vectorized_simulation(
             elif strategy_id == "relative_strength_long_short":
                 if allocation_mode == "ranked":
                     if breadth_ok:
-                        longs = day_slice.nlargest(LONG_SHORT_TOP_K, score_col)
-                        shorts = day_slice[~day_slice["Ticker"].isin(longs["Ticker"])].nsmallest(
-                            LONG_SHORT_BOTTOM_K, score_col
-                        )
+                        longs = _select_with_hysteresis(day_slice, held_longs, LONG_SHORT_TOP_K, ascending=False)
+                        rem_s = day_slice[~day_slice["Ticker"].isin(longs["Ticker"])]
+                        shorts = _select_with_hysteresis(rem_s, held_shorts, LONG_SHORT_BOTTOM_K, ascending=True)
                     else:
                         longs = day_slice.iloc[0:0]
                         shorts = day_slice.iloc[0:0]
                 else:
-                    longs = qual_longs.nlargest(LONG_SHORT_TOP_K, score_col)
-                    shorts = day_slice[
+                    longs = _select_with_hysteresis(qual_longs, held_longs, LONG_SHORT_TOP_K, ascending=False)
+                    rem_s = day_slice[
                         (day_slice["pred_prob"] <= (1.0 - threshold))
                         & (~day_slice["Ticker"].isin(longs["Ticker"]))
-                    ].nsmallest(LONG_SHORT_BOTTOM_K, score_col)
+                    ]
+                    shorts = _select_with_hysteresis(rem_s, held_shorts, LONG_SHORT_BOTTOM_K, ascending=True)
                 if len(longs) >= 2:
                     new_w.loc[longs["Ticker"].values] = 0.5 / LONG_SHORT_TOP_K
                 if len(shorts) >= 2:
@@ -160,7 +210,11 @@ def run_vectorized_simulation(
             else:
                 raise ValueError(f"Unknown strategy_id: {strategy_id}")
 
-            turnover_series.loc[dt] = float((new_w - current_w).abs().sum()) * 0.5
+            if retain_held:
+                turnover_series.loc[dt] = float((new_w - current_w).abs().sum()) * 0.5
+            else:
+                # Mirror legacy forced exit + re-buy self-churn accounting
+                turnover_series.loc[dt] = float(new_w.abs().sum() + current_w.abs().sum()) * 0.5
             current_w = new_w
 
         weights.loc[dt] = current_w
@@ -202,6 +256,7 @@ def _run_timing_rule_simulation(
     cost_bps_per_side: float = TRANSACTION_COST_BPS_PER_SIDE,
     cash_rate_annual: float = INDIA_RISK_FREE_RATE,
     use_vix_filter: bool = True,
+    holding_period_days: int = HOLDING_PERIOD_DAYS,
     benchmark_equity: pd.Series | None = None,
     gross_cagr_pct: float | None = None,
 ) -> dict[str, Any]:
@@ -211,8 +266,9 @@ def _run_timing_rule_simulation(
     - If `nifty_sma50_ratio >= 0.0` (uptrend): target 100% gross allocation when
       `india_vix_regime_z <= VIX_STRESS_ZSCORE`, else 50% (VIX stress scale).
     - If `nifty_sma50_ratio < 0.0`: sit 100% in idle T-bill cash earning 6.5% annualized.
-    Rebalanced on the same 5-trading-day cadence; pays 15 bps/side ONLY on traded notional deltas.
+    Rebalanced on the same `holding_period_days` cadence; pays 15 bps/side ONLY on traded notional deltas.
     """
+    hold_days = max(1, int(holding_period_days))
     bm_df = (
         test_pred_df.groupby("Date")[["nifty_close", "nifty_sma50_ratio", "india_vix_regime_z"]]
         .first()
@@ -277,7 +333,7 @@ def _run_timing_rule_simulation(
             )
             shares_held = 0.0
             entry_cost_open = 0.0
-        elif day_idx < len(dates) - 1 and (day_idx % HOLDING_PERIOD_DAYS == 0):
+        elif day_idx < len(dates) - 1 and (day_idx % hold_days == 0):
             if sma_ratio >= 0.0:
                 target_w = VIX_STRESS_SCALE if (use_vix_filter and vix_z > VIX_STRESS_ZSCORE) else 1.0
             else:
@@ -387,6 +443,9 @@ def run_exact_capital_simulation(
     allocation_mode: Literal["ranked", "threshold"] = "ranked",
     cash_rate_annual: float = INDIA_RISK_FREE_RATE,
     kill_switch_min_breadth: int = KILL_SWITCH_MIN_BREADTH,
+    holding_period_days: int = HOLDING_PERIOD_DAYS,
+    rank_exit_buffer: int = RANK_EXIT_BUFFER_DEFAULT,
+    retain_held: bool = True,
     random_seed: int | None = None,
     record_trades: bool = True,
     benchmark_equity: pd.Series | None = None,
@@ -395,6 +454,14 @@ def run_exact_capital_simulation(
 ) -> dict[str, Any]:
     """Exact day-by-day capital-aware portfolio simulation with 6.5% T-bill cash leg.
 
+    Turnover controls:
+    - `retain_held=True` (default): continuing positions whose rank remains within
+      `Top (K + rank_exit_buffer)` (or `Bottom (K + rank_exit_buffer)` for shorts) are
+      retained with zero exit/re-entry cost. Only dropped positions are sold and only freed
+      slots are bought.
+    - `retain_held=False`: reproduces the legacy forced exit+re-buy cadence at
+      `bars_held >= holding_period_days` for before/after cost attribution.
+
     Accounting guarantees:
     - Idle cash earns `cash_rate_annual / 252` daily at the start of every trading day t >= 1.
     - Every entry debits `alloc + entry_cost` from `cash`; every exit credits
@@ -402,6 +469,9 @@ def run_exact_capital_simulation(
     - Step-by-step balance conservation `cash + open_mtm == initial + interest + realized + unrealized - open_entry_cost`
       is checked and exposed in `metrics["max_reconciliation_err_inr"]` (asserted <= 0.01 INR).
     """
+    hold_days = max(1, int(holding_period_days))
+    exit_buf = max(0, int(rank_exit_buffer))
+
     if strategy_id == "timing_rule_nifty50":
         return _run_timing_rule_simulation(
             test_pred_df=test_pred_df,
@@ -409,6 +479,7 @@ def run_exact_capital_simulation(
             cost_bps_per_side=cost_bps_per_side,
             cash_rate_annual=cash_rate_annual,
             use_vix_filter=use_vix_filter,
+            holding_period_days=hold_days,
             benchmark_equity=benchmark_equity,
             gross_cagr_pct=gross_cagr_pct,
         )
@@ -433,6 +504,8 @@ def run_exact_capital_simulation(
     cum_cash_interest: float = 0.0
     cum_realized_net_pnl: float = 0.0
     cum_cost_paid_inr: float = 0.0
+    cum_traded_notional_inr: float = 0.0
+    total_entries: int = 0
     max_recon_err: float = 0.0
 
     equity_records: list[tuple[pd.Timestamp, float, int, float]] = []
@@ -445,13 +518,56 @@ def run_exact_capital_simulation(
         high_lookup = dict(zip(day_df["Ticker"], day_df["High"]))
         last_known_price.update(price_lookup)
 
+        is_final_bar = day_idx == len(dates) - 1
+        is_rebalance_day = (not is_final_bar) and (day_idx % hold_days == 0)
+
         # 0. Accrue overnight/daily T-bill interest on idle cash from day t-1 to t
         if day_idx >= 1 and cash > 0.0 and daily_rf > 0.0:
             interest_today = cash * daily_rf
             cash += interest_today
             cum_cash_interest += interest_today
 
-        # 1. Age existing positions & check stop-loss or holding-period expiry
+        # Pre-compute rebalance retention zones when retaining continuing holdings
+        rebal_breadth_ok = True
+        keep_long_tickers: set[str] = set()
+        keep_short_tickers: set[str] = set()
+        if retain_held and is_rebalance_day:
+            qual_all = day_df[day_df["pred_prob"] >= threshold]
+            rebal_breadth_ok = len(qual_all) >= kill_switch_min_breadth
+            if rebal_breadth_ok:
+                if strategy_id in ("prob_topk_momentum", "vol_filtered_risk_managed"):
+                    pool_l = qual_all if allocation_mode == "threshold" else day_df
+                    if allocation_mode == "threshold" and strategy_id == "vol_filtered_risk_managed":
+                        if len(pool_l) < kill_switch_min_breadth:
+                            pool_l = day_df.iloc[0:0]
+                    if not pool_l.empty:
+                        keep_zone_l = pool_l.nlargest(max_positions + exit_buf, score_col)
+                        held_l = [p.ticker for p in open_positions if p.side == 1]
+                        retained_l = keep_zone_l[keep_zone_l["Ticker"].isin(held_l)].nlargest(
+                            max_positions, score_col
+                        )
+                        keep_long_tickers = set(retained_l["Ticker"].astype(str))
+                elif strategy_id == "relative_strength_long_short":
+                    pool_l = qual_all if allocation_mode == "threshold" else day_df
+                    if not pool_l.empty:
+                        keep_zone_l = pool_l.nlargest(LONG_SHORT_TOP_K + exit_buf, score_col)
+                        held_l = [p.ticker for p in open_positions if p.side == 1]
+                        retained_l = keep_zone_l[keep_zone_l["Ticker"].isin(held_l)].nlargest(
+                            LONG_SHORT_TOP_K, score_col
+                        )
+                        keep_long_tickers = set(retained_l["Ticker"].astype(str))
+                    rem_s = day_df[~day_df["Ticker"].isin(keep_long_tickers)]
+                    if allocation_mode == "threshold":
+                        rem_s = rem_s[rem_s["pred_prob"] <= (1.0 - threshold)]
+                    if not rem_s.empty:
+                        keep_zone_s = rem_s.nsmallest(LONG_SHORT_BOTTOM_K + exit_buf, score_col)
+                        held_s = [p.ticker for p in open_positions if p.side == -1]
+                        retained_s = keep_zone_s[keep_zone_s["Ticker"].isin(held_s)].nsmallest(
+                            LONG_SHORT_BOTTOM_K, score_col
+                        )
+                        keep_short_tickers = set(retained_s["Ticker"].astype(str))
+
+        # 1. Age existing positions & check stop-loss, final bar, or rebalance/rank exit
         still_open: list[OpenPosition] = []
         for pos in open_positions:
             pos.bars_held += 1
@@ -470,9 +586,22 @@ def run_exact_capital_simulation(
                     exit_price = pos.entry_price / (1.0 + pos.stop_loss_pct)
                     exit_reason = "stop_loss"
 
-            if exit_price is None and (pos.bars_held >= HOLDING_PERIOD_DAYS or day_idx == len(dates) - 1):
+            if exit_price is None and is_final_bar:
                 exit_price = curr_close
-                exit_reason = "horizon_exit" if pos.bars_held >= HOLDING_PERIOD_DAYS else "final_bar"
+                exit_reason = "final_bar"
+            elif exit_price is None and not retain_held and pos.bars_held >= hold_days:
+                exit_price = curr_close
+                exit_reason = "horizon_exit"
+            elif exit_price is None and retain_held and is_rebalance_day:
+                if not rebal_breadth_ok:
+                    exit_price = curr_close
+                    exit_reason = "kill_switch_exit"
+                elif pos.side == 1 and pos.ticker not in keep_long_tickers:
+                    exit_price = curr_close
+                    exit_reason = "rank_exit"
+                elif pos.side == -1 and pos.ticker not in keep_short_tickers:
+                    exit_price = curr_close
+                    exit_reason = "rank_exit"
 
             if exit_price is not None:
                 gross_ret = pos.side * (exit_price / pos.entry_price - 1.0)
@@ -483,6 +612,7 @@ def run_exact_capital_simulation(
                 cash += exit_notional - exit_cost
                 cum_realized_net_pnl += net_pnl
                 cum_cost_paid_inr += exit_cost
+                cum_traded_notional_inr += abs(exit_notional)
 
                 if record_trades:
                     trade_log.append(
@@ -514,15 +644,16 @@ def run_exact_capital_simulation(
             open_mtm_value += pos.notional_inr * (1.0 + pos.side * (px / pos.entry_price - 1.0))
         total_equity = cash + open_mtm_value
 
-        # 3. Enter new positions on rebalance cadence
-        if day_idx < len(dates) - 1 and (day_idx % HOLDING_PERIOD_DAYS == 0):
+        # 3. Enter new positions on rebalance cadence (only filling freed slots when retain_held=True)
+        if is_rebalance_day:
             held_tickers = {p.ticker for p in open_positions}
             slots_available = max(0, max_positions - len(open_positions))
             vix_z = float(day_df["india_vix_regime_z"].iloc[0])
 
             unheld = day_df[~day_df["Ticker"].isin(held_tickers)]
+            qual_all_day = day_df[day_df["pred_prob"] >= threshold]
             qual_longs = unheld[unheld["pred_prob"] >= threshold]
-            breadth_ok = len(qual_longs) >= kill_switch_min_breadth
+            breadth_ok = (len(qual_all_day) if retain_held else len(qual_longs)) >= kill_switch_min_breadth
 
             def _select_pool(pool_df: pd.DataFrame, k: int, ascending: bool = False) -> pd.DataFrame:
                 if pool_df.empty or k <= 0:
@@ -535,7 +666,6 @@ def run_exact_capital_simulation(
             candidates: list[tuple[pd.Series, int, float]] = []
             if strategy_id == "prob_topk_momentum" and slots_available > 0:
                 if allocation_mode == "ranked":
-                    # Kill-switch gate uses probability floor; slot selection picks Top-K ranked (or Monte Carlo sample among qualifying)
                     if breadth_ok:
                         source_pool = qual_longs if rng is not None and len(qual_longs) > slots_available else unheld
                         elig = _select_pool(source_pool, slots_available, ascending=False)
@@ -558,7 +688,8 @@ def run_exact_capital_simulation(
                 else:
                     elig = _select_pool(qual_longs, slots_available, ascending=False) if breadth_ok else unheld.iloc[0:0]
 
-                if len(elig) >= min(kill_switch_min_breadth, slots_available) and not elig.empty:
+                min_needed = min(kill_switch_min_breadth, slots_available)
+                if (retain_held and not elig.empty) or (len(elig) >= min_needed and not elig.empty):
                     inv_vol = 1.0 / elig["realized_vol_20d"].clip(lower=0.10)
                     raw_w = inv_vol / inv_vol.sum()
                     fill_ratio = len(elig) / float(max_positions)
@@ -566,35 +697,75 @@ def run_exact_capital_simulation(
                     for (_, row), w_val in zip(elig.iterrows(), (raw_w * fill_ratio * vix_scale).values):
                         candidates.append((row, 1, float(w_val)))
 
-            elif strategy_id == "relative_strength_long_short" and slots_available >= 2:
-                half_slots = min(LONG_SHORT_TOP_K, slots_available // 2)
-                if allocation_mode == "ranked":
-                    if breadth_ok:
-                        long_pool = qual_longs if rng is not None and len(qual_longs) > half_slots else unheld
-                        longs = _select_pool(long_pool, half_slots, ascending=False)
+            elif strategy_id == "relative_strength_long_short":
+                if retain_held:
+                    open_long_n = sum(1 for p in open_positions if p.side == 1)
+                    open_short_n = sum(1 for p in open_positions if p.side == -1)
+                    long_slots = max(0, LONG_SHORT_TOP_K - open_long_n)
+                    short_slots = max(0, LONG_SHORT_BOTTOM_K - open_short_n)
+                    if allocation_mode == "ranked":
+                        if breadth_ok:
+                            long_pool = qual_longs if rng is not None and len(qual_longs) > long_slots else unheld
+                            longs = _select_pool(long_pool, long_slots, ascending=False)
+                            rem = unheld[~unheld["Ticker"].isin(longs["Ticker"])]
+                            qual_shorts = rem[rem["pred_prob"] <= (1.0 - threshold)]
+                            short_pool = qual_shorts if rng is not None and len(qual_shorts) > short_slots else rem
+                            shorts = _select_pool(short_pool, short_slots, ascending=True)
+                        else:
+                            longs = unheld.iloc[0:0]
+                            shorts = unheld.iloc[0:0]
+                    else:
+                        longs = _select_pool(qual_longs, long_slots, ascending=False)
                         rem = unheld[~unheld["Ticker"].isin(longs["Ticker"])]
                         qual_shorts = rem[rem["pred_prob"] <= (1.0 - threshold)]
-                        short_pool = qual_shorts if rng is not None and len(qual_shorts) > half_slots else rem
-                        shorts = _select_pool(short_pool, half_slots, ascending=True)
+                        shorts = _select_pool(qual_shorts, short_slots, ascending=True)
+                    if (open_long_n + len(longs)) >= 2 and not longs.empty:
+                        w_l = 0.5 / float(LONG_SHORT_TOP_K)
+                        for _, row in longs.iterrows():
+                            candidates.append((row, 1, w_l))
+                    if (open_short_n + len(shorts)) >= 2 and not shorts.empty:
+                        w_s = 0.5 / float(LONG_SHORT_BOTTOM_K)
+                        for _, row in shorts.iterrows():
+                            candidates.append((row, -1, w_s))
+                elif slots_available >= 2:
+                    half_slots = min(LONG_SHORT_TOP_K, slots_available // 2)
+                    if allocation_mode == "ranked":
+                        if breadth_ok:
+                            long_pool = qual_longs if rng is not None and len(qual_longs) > half_slots else unheld
+                            longs = _select_pool(long_pool, half_slots, ascending=False)
+                            rem = unheld[~unheld["Ticker"].isin(longs["Ticker"])]
+                            qual_shorts = rem[rem["pred_prob"] <= (1.0 - threshold)]
+                            short_pool = qual_shorts if rng is not None and len(qual_shorts) > half_slots else rem
+                            shorts = _select_pool(short_pool, half_slots, ascending=True)
+                        else:
+                            longs = unheld.iloc[0:0]
+                            shorts = unheld.iloc[0:0]
                     else:
-                        longs = unheld.iloc[0:0]
-                        shorts = unheld.iloc[0:0]
-                else:
-                    longs = _select_pool(qual_longs, half_slots, ascending=False)
-                    rem = unheld[~unheld["Ticker"].isin(longs["Ticker"])]
-                    qual_shorts = rem[rem["pred_prob"] <= (1.0 - threshold)]
-                    shorts = _select_pool(qual_shorts, half_slots, ascending=True)
+                        longs = _select_pool(qual_longs, half_slots, ascending=False)
+                        rem = unheld[~unheld["Ticker"].isin(longs["Ticker"])]
+                        qual_shorts = rem[rem["pred_prob"] <= (1.0 - threshold)]
+                        shorts = _select_pool(qual_shorts, half_slots, ascending=True)
+                    if len(longs) >= 2:
+                        w_l = 0.5 / float(LONG_SHORT_TOP_K)
+                        for _, row in longs.iterrows():
+                            candidates.append((row, 1, w_l))
+                    if len(shorts) >= 2:
+                        w_s = 0.5 / float(LONG_SHORT_BOTTOM_K)
+                        for _, row in shorts.iterrows():
+                            candidates.append((row, -1, w_s))
 
-                if len(longs) >= 2:
-                    w_l = 0.5 / float(LONG_SHORT_TOP_K)
-                    for _, row in longs.iterrows():
-                        candidates.append((row, 1, w_l))
-                if len(shorts) >= 2:
-                    w_s = 0.5 / float(LONG_SHORT_BOTTOM_K)
-                    for _, row in shorts.iterrows():
-                        candidates.append((row, -1, w_s))
+            if retain_held:
+                # Size freed slots against total equity, scaling down only if remaining cash is tighter
+                total_target_w = sum(w for _, _, w in candidates)
+                target_base = total_equity * 0.995
+                if total_target_w > 0.0:
+                    needed_cash = target_base * total_target_w * (1.0 + cost_rate)
+                    if needed_cash > cash * 0.995:
+                        target_base = (cash * 0.995) / (total_target_w * (1.0 + cost_rate))
+                deployable_base = target_base
+            else:
+                deployable_base = min(total_equity * 0.995, cash * 0.995)
 
-            deployable_base = min(total_equity * 0.995, cash * 0.995)
             eff_stop = stop_loss_pct if strategy_id == "vol_filtered_risk_managed" else None
             for row, side, weight in candidates:
                 alloc = deployable_base * weight
@@ -604,6 +775,8 @@ def run_exact_capital_simulation(
                 px = float(row["Close"])
                 cash -= alloc + entry_cost
                 cum_cost_paid_inr += entry_cost
+                cum_traded_notional_inr += abs(alloc)
+                total_entries += 1
                 open_positions.append(
                     OpenPosition(
                         ticker=str(row["Ticker"]),
@@ -658,6 +831,11 @@ def run_exact_capital_simulation(
     metrics["cash_interest_inr"] = round(cum_cash_interest, 2)
     metrics["final_cash_inr"] = round(cash, 2)
     metrics["max_reconciliation_err_inr"] = round(max_recon_err, 6)
+    metrics["holding_period_days"] = hold_days
+    metrics["rank_exit_buffer"] = exit_buf
+    metrics["retain_held"] = bool(retain_held)
+    metrics["total_entries"] = int(total_entries)
+    metrics["turnover_multiple"] = round(float(cum_traded_notional_inr / max(initial_capital, 1.0)), 2)
 
     return {
         "mode": "exact_capital",
@@ -666,6 +844,106 @@ def run_exact_capital_simulation(
         "open_positions_series": eq_df["open_positions"],
         "trades_df": trades_df,
         "metrics": metrics,
+    }
+
+
+def run_turnover_ablation(
+    test_pred_df: pd.DataFrame,
+    strategy_id: str = "prob_topk_momentum",
+    threshold: float = KILL_SWITCH_PROB_FLOOR,
+    cost_bps_per_side: float = TRANSACTION_COST_BPS_PER_SIDE,
+    holding_periods: list[int] | None = None,
+    rank_exit_buffers: list[int] | None = None,
+    benchmark_equity: pd.Series | None = None,
+) -> dict[str, Any]:
+    """Sweep holding_period_days x rank_exit_buffer plus the legacy 5d forced-churn baseline.
+
+    Note: Evaluating this grid on the Test split (2024-2026) is diagnostic only.
+    Select production (holding_period_days, rank_exit_buffer) strictly on Validation (2023-2024).
+    """
+    h_grid = holding_periods if holding_periods is not None else list(HOLDING_PERIOD_GRID)
+    b_grid = rank_exit_buffers if rank_exit_buffers is not None else list(RANK_EXIT_BUFFER_GRID)
+    bm_eq = benchmark_equity if benchmark_equity is not None else build_benchmark_equity(test_pred_df)
+
+    df_sorted = test_pred_df.sort_values(["Date", "Ticker"]).copy()
+    precomputed_slices = (
+        sorted(df_sorted["Date"].unique()),
+        {dt: grp for dt, grp in df_sorted.groupby("Date")},
+    )
+
+    def _run_cell(hold_d: int, buf: int, retain: bool, label: str) -> dict[str, Any]:
+        g_res = run_exact_capital_simulation(
+            df_sorted,
+            strategy_id=strategy_id,
+            threshold=threshold,
+            cost_bps_per_side=0.0,
+            holding_period_days=hold_d,
+            rank_exit_buffer=buf,
+            retain_held=retain,
+            record_trades=False,
+            benchmark_equity=bm_eq,
+            _day_slices=precomputed_slices,
+        )
+        n_res = run_exact_capital_simulation(
+            df_sorted,
+            strategy_id=strategy_id,
+            threshold=threshold,
+            cost_bps_per_side=cost_bps_per_side,
+            holding_period_days=hold_d,
+            rank_exit_buffer=buf,
+            retain_held=retain,
+            record_trades=True,
+            benchmark_equity=bm_eq,
+            gross_cagr_pct=g_res["metrics"]["cagr_pct"],
+            _day_slices=precomputed_slices,
+        )
+        m = n_res["metrics"]
+        return {
+            "label": label,
+            "holding_period_days": hold_d,
+            "rank_exit_buffer": buf,
+            "retain_held": retain,
+            "gross_cagr_pct": m.get("gross_cagr_pct"),
+            "net_cagr_pct": m.get("cagr_pct"),
+            "cost_drag_pct": round(float(m.get("gross_cagr_pct", 0.0)) - float(m.get("cagr_pct", 0.0)), 2),
+            "total_cost_paid_inr": m.get("total_cost_paid_inr"),
+            "net_sharpe": m.get("sharpe_ratio"),
+            "gross_sharpe": g_res["metrics"].get("sharpe_ratio"),
+            "information_ratio": m.get("information_ratio"),
+            "max_drawdown_pct": m.get("max_drawdown_pct"),
+            "final_equity_inr": m.get("final_equity_inr"),
+            "total_trades": m.get("total_trades"),
+            "total_entries": m.get("total_entries"),
+            "turnover_multiple": m.get("turnover_multiple"),
+            "max_reconciliation_err_inr": m.get("max_reconciliation_err_inr"),
+        }
+
+    legacy = _run_cell(HOLDING_PERIOD_DAYS, 0, False, f"{HOLDING_PERIOD_DAYS}d forced-churn (legacy)")
+    legacy_cost = float(legacy["total_cost_paid_inr"] or 0.0)
+    rows: list[dict[str, Any]] = [legacy]
+    for h_days in h_grid:
+        for buf in b_grid:
+            row = _run_cell(h_days, buf, True, f"{h_days}d retain buf={buf}")
+            saved = round(legacy_cost - float(row["total_cost_paid_inr"] or 0.0), 2)
+            row["cost_saved_vs_legacy_inr"] = saved
+            row["cost_saved_vs_legacy_pct"] = (
+                round((saved / legacy_cost) * 100.0, 2) if legacy_cost > 0.0 else 0.0
+            )
+            rows.append(row)
+
+    legacy["cost_saved_vs_legacy_inr"] = 0.0
+    legacy["cost_saved_vs_legacy_pct"] = 0.0
+
+    return {
+        "strategy_id": strategy_id,
+        "cost_bps_per_side": cost_bps_per_side,
+        "holding_periods": h_grid,
+        "rank_exit_buffers": b_grid,
+        "selection_warning": (
+            "Diagnostic test-period grid only. Select (holding_period_days, rank_exit_buffer) "
+            "strictly on Validation (2023-2024) to avoid hindsight overfitting."
+        ),
+        "rows": rows,
     }
 
 
@@ -678,6 +956,9 @@ def run_monte_carlo_slot_selection(
     allocation_mode: Literal["ranked", "threshold"] = "ranked",
     benchmark_equity: pd.Series | None = None,
     cost_bps_per_side: float = TRANSACTION_COST_BPS_PER_SIDE,
+    holding_period_days: int = HOLDING_PERIOD_DAYS,
+    rank_exit_buffer: int = RANK_EXIT_BUFFER_DEFAULT,
+    retain_held: bool = True,
     include_gross_cagr: bool = True,
 ) -> dict[str, Any]:
     """Run K=200 fixed-seed exact-capital draws randomizing excess qualifying daily signals."""
@@ -709,6 +990,9 @@ def run_monte_carlo_slot_selection(
             threshold=threshold,
             cost_bps_per_side=cost_bps_per_side,
             allocation_mode=allocation_mode,
+            holding_period_days=holding_period_days,
+            rank_exit_buffer=rank_exit_buffer,
+            retain_held=retain_held,
             random_seed=seed,
             record_trades=False,
             benchmark_equity=bm_eq,
@@ -732,6 +1016,9 @@ def run_monte_carlo_slot_selection(
                     threshold=threshold,
                     cost_bps_per_side=0.0,
                     allocation_mode=allocation_mode,
+                    holding_period_days=holding_period_days,
+                    rank_exit_buffer=rank_exit_buffer,
+                    retain_held=retain_held,
                     random_seed=seed,
                     record_trades=False,
                     _day_slices=precomputed_slices,
@@ -779,11 +1066,17 @@ def run_all_strategies(
     test_pred_df: pd.DataFrame,
     threshold: float = KILL_SWITCH_PROB_FLOOR,
     wf_test_pred_df: pd.DataFrame | None = None,
+    holding_period_days: int = HOLDING_PERIOD_DAYS,
+    rank_exit_buffer: int = RANK_EXIT_BUFFER_DEFAULT,
+    retain_held: bool = True,
     run_monte_carlo: bool = True,
+    include_turnover_ablation: bool = True,
     save_artifacts: bool = True,
 ) -> dict[str, Any]:
-    """Run exact capital (ranked + legacy threshold ablation), walk-forward, timing baseline, and Monte Carlo."""
+    """Run exact capital (ranked + legacy threshold ablation), turnover sweep, walk-forward, timing baseline, and Monte Carlo."""
     ensure_directories()
+    hold_days = max(1, int(holding_period_days))
+    exit_buf = max(0, int(rank_exit_buffer))
     benchmark_eq = build_benchmark_equity(test_pred_df)
     benchmark_metrics = compute_equity_metrics(
         benchmark_eq,
@@ -837,6 +1130,9 @@ def run_all_strategies(
             cost_bps_per_side=0.0,
             allocation_mode="ranked",
             cash_rate_annual=INDIA_RISK_FREE_RATE,
+            holding_period_days=hold_days,
+            rank_exit_buffer=exit_buf,
+            retain_held=retain_held,
             record_trades=False,
         )
         cap_res = run_exact_capital_simulation(
@@ -845,6 +1141,9 @@ def run_all_strategies(
             threshold=KILL_SWITCH_PROB_FLOOR,
             allocation_mode="ranked",
             cash_rate_annual=INDIA_RISK_FREE_RATE,
+            holding_period_days=hold_days,
+            rank_exit_buffer=exit_buf,
+            retain_held=retain_held,
             benchmark_equity=benchmark_eq,
             gross_cagr_pct=cap_gross_res["metrics"]["cagr_pct"],
         )
@@ -855,6 +1154,9 @@ def run_all_strategies(
             cost_bps_per_side=0.0,
             allocation_mode="ranked",
             cash_rate_annual=INDIA_RISK_FREE_RATE,
+            holding_period_days=hold_days,
+            rank_exit_buffer=exit_buf,
+            retain_held=retain_held,
         )
         vec_res = run_vectorized_simulation(
             test_pred_df,
@@ -862,6 +1164,9 @@ def run_all_strategies(
             threshold=KILL_SWITCH_PROB_FLOOR,
             allocation_mode="ranked",
             cash_rate_annual=INDIA_RISK_FREE_RATE,
+            holding_period_days=hold_days,
+            rank_exit_buffer=exit_buf,
+            retain_held=retain_held,
             benchmark_equity=benchmark_eq,
             gross_cagr_pct=vec_gross_res["metrics"]["cagr_pct"],
         )
@@ -872,6 +1177,9 @@ def run_all_strategies(
             threshold=threshold,
             allocation_mode="threshold",
             cash_rate_annual=0.0,
+            holding_period_days=hold_days,
+            rank_exit_buffer=exit_buf,
+            retain_held=retain_held,
             record_trades=False,
             benchmark_equity=benchmark_eq,
         )
@@ -881,6 +1189,9 @@ def run_all_strategies(
             threshold=KILL_SWITCH_PROB_FLOOR,
             allocation_mode="ranked",
             cash_rate_annual=0.0,
+            holding_period_days=hold_days,
+            rank_exit_buffer=exit_buf,
+            retain_held=retain_held,
             record_trades=False,
             benchmark_equity=benchmark_eq,
         )
@@ -901,6 +1212,9 @@ def run_all_strategies(
                 cost_bps_per_side=0.0,
                 allocation_mode="ranked",
                 cash_rate_annual=INDIA_RISK_FREE_RATE,
+                holding_period_days=hold_days,
+                rank_exit_buffer=exit_buf,
+                retain_held=retain_held,
                 record_trades=False,
             )
             wf_cap_res = run_exact_capital_simulation(
@@ -909,6 +1223,9 @@ def run_all_strategies(
                 threshold=KILL_SWITCH_PROB_FLOOR,
                 allocation_mode="ranked",
                 cash_rate_annual=INDIA_RISK_FREE_RATE,
+                holding_period_days=hold_days,
+                rank_exit_buffer=exit_buf,
+                retain_held=retain_held,
                 record_trades=False,
                 benchmark_equity=wf_bm_eq,
                 gross_cagr_pct=wf_gross_res["metrics"]["cagr_pct"],
@@ -926,6 +1243,9 @@ def run_all_strategies(
                 n_runs=MONTE_CARLO_RUNS,
                 allocation_mode="ranked",
                 benchmark_equity=benchmark_eq,
+                holding_period_days=hold_days,
+                rank_exit_buffer=exit_buf,
+                retain_held=retain_held,
             )
 
         equity_curves_df[f"{sid}_exact"] = cap_res["equity_curve"]
@@ -993,11 +1313,13 @@ def run_all_strategies(
         strategy_id="timing_rule_nifty50",
         cost_bps_per_side=0.0,
         cash_rate_annual=INDIA_RISK_FREE_RATE,
+        holding_period_days=hold_days,
     )
     timing_res = run_exact_capital_simulation(
         test_pred_df,
         strategy_id="timing_rule_nifty50",
         cash_rate_annual=INDIA_RISK_FREE_RATE,
+        holding_period_days=hold_days,
         benchmark_equity=benchmark_eq,
         gross_cagr_pct=timing_gross_res["metrics"]["cagr_pct"],
     )
@@ -1063,14 +1385,31 @@ def run_all_strategies(
         }
         curve_records.append(rec)
 
+    turnover_ablation: dict[str, Any] = {}
+    if include_turnover_ablation:
+        turnover_ablation = run_turnover_ablation(
+            test_pred_df=test_pred_df,
+            strategy_id="prob_topk_momentum",
+            threshold=KILL_SWITCH_PROB_FLOOR,
+            benchmark_equity=benchmark_eq,
+        )
+        if save_artifacts and turnover_ablation.get("rows"):
+            pd.DataFrame(turnover_ablation["rows"]).to_csv(
+                SIMULATIONS_DIR / "turnover_ablation.csv", index=False
+            )
+
     return {
         "best_strategy_id": best_strat_id,
+        "holding_period_days": hold_days,
+        "rank_exit_buffer": exit_buf,
+        "retain_held": bool(retain_held),
         "benchmark": {
             "name": "Nifty 50 Buy & Hold (^NSEI)",
             "metrics": benchmark_metrics,
         },
         "strategies": strategies_payload,
         "legacy_ablation": legacy_threshold_ablation,
+        "turnover_ablation": turnover_ablation,
         "equity_curves": curve_records,
         "comparison_table": comparison_rows,
     }
