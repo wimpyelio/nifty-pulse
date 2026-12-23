@@ -181,7 +181,7 @@ export function SectorExposureChart({
           </div>
         </div>
         <div>
-          <div className="text-[11px] text-[var(--ink-muted)]">Idle Cash (T-Bills)</div>
+          <div className="text-[11px] text-[var(--ink-muted)]">Idle Cash (0% yield)</div>
           <div className="num text-sm font-semibold text-[var(--ink)] mt-0.5 whitespace-nowrap">
             {exposure.idleCashPct.toFixed(1)}%
           </div>
@@ -262,7 +262,7 @@ export function SectorExposureChart({
           <div className="grid grid-cols-[96px_minmax(0,1fr)_56px] sm:grid-cols-[148px_minmax(0,1fr)_164px] items-center gap-2.5 sm:gap-3 py-1.5 px-1.5 rounded-xs bg-[var(--surface-subtle)]/70">
             <div className="min-w-0">
               <div className="text-xs font-medium text-[var(--ink-secondary)] truncate">
-                Idle Cash (T-Bills)
+                Idle Cash (0% yield)
               </div>
             </div>
             <div className="relative h-5 bg-[var(--surface)] border border-[var(--rule)] rounded-[2px] overflow-hidden">

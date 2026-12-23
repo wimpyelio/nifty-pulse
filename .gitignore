@@ -4,8 +4,9 @@ dist/
 coverage/
 .DS_Store
 *.log
-.env*
-!.env.example
 .aistudio/
+**/.aistudio/
+**/logs/
 public/assets/aistudio/
+.env*
 bun.lock

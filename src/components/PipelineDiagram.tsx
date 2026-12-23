@@ -24,7 +24,7 @@ export function PipelineDiagram({ summary }: PipelineDiagramProps) {
   };
 
   return (
-    <div className="max-w-[780px] space-y-5">
+    <div className="max-w-[1060px] space-y-5">
       {/* Stepped Node Architecture Strip */}
       <div
         className="grid grid-cols-2 sm:grid-cols-5 gap-2.5"
@@ -44,16 +44,16 @@ export function PipelineDiagram({ summary }: PipelineDiagramProps) {
               data-testid={`pipeline-step-${stage.id}`}
               onClick={() => setActiveIdx(idx)}
               onKeyDown={(e) => handleStageKeyDown(e, idx)}
-              className={`w-full text-left px-3 py-2.5 border rounded-md transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              className={`w-full text-left px-3.5 py-3 border rounded-xl transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
                 isSelected
-                  ? 'border-[var(--accent)] bg-[var(--accent-tint)] text-[var(--ink)]'
+                  ? 'border-transparent bg-[var(--active-bg)] text-[var(--active-fg)] shadow-sm'
                   : isVisited
-                  ? 'border-[var(--rule-strong)] bg-[var(--surface)] text-[var(--ink)] hover:border-[var(--accent)]'
+                  ? 'border-[var(--surface-warm-border)] bg-[var(--surface-warm)] text-[var(--ink)] hover:border-[var(--rule-strong)]'
                   : 'border-[var(--rule)] bg-[var(--surface)] text-[var(--ink-muted)] hover:border-[var(--rule-strong)] hover:text-[var(--ink)]'
               }`}
             >
               <div className="flex items-center justify-between gap-2 text-[11px] num">
-                <span className={isSelected ? 'font-semibold text-[var(--accent)]' : 'text-[var(--ink-muted)]'}>
+                <span className={isSelected ? 'font-semibold opacity-90' : 'text-[var(--ink-muted)]'}>
                   {stage.stepNumber}
                 </span>
                 {idx < stages.length - 1 && (

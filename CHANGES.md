@@ -1,6 +1,30 @@
 # Changelog — Nifty Pulse Quantitative Research Workbench
 
-## Latest Updates (Sector Exposure Breakdown Chart & Quantitative Metrics)
+## Latest Updates (Turnover Reduction, Delivery Exclusion, Universe Expansion & Notebooks)
+
+### 1. Forced Self-Churn Fix & Turnover Controls (`nifty-pulse/src/strategies.py`, `src/utils/simulator.ts`, `src/components/SimulatorView.tsx`)
+- Identified and fixed forced exit+re-buy churn in `run_exact_capital_simulation()` where continuing holdings were sold at 15 bps and immediately re-bought at 15 bps (`₹3,07,643` exact cost vs `₹1,72,723` vectorized).
+- Added `retain_held` (default `True`; `False` reproduces legacy forced-churn via `--legacy-forced-churn`), `holding_period_days` (`5/10/15/20`), `rank_exit_buffer` (`0/5/10/15`), and `run_turnover_ablation()`.
+- Verified on the real 120-period `simulator_periods.json` (`2024-07-08 → 2026-12-04`): retaining held positions alone cuts friction `44.0%` (`₹2,98,662 → ₹1,67,310`); `10d buf=10` cuts `76.7%` (`₹69,582`, Net CAGR `+6.84%`, Net Sharpe `+0.094`); `15d buf=10` cuts `83.0%` (`₹50,685`, Net CAGR `+8.68%`, Net Sharpe `+0.196`).
+- Synced `SimulatorView.tsx` with Holding Horizon (`5d/10d/15d/20d`), Rank Hysteresis Buffer (`+0/+5/+10/+15`), Retain Continuing Positions toggle, live Friction Paid / Cost Saved strip, and clickable Turnover Reduction Ablation table.
+
+### 2. Blocked NSE Delivery Feature Exclusion (`nifty-pulse/src/features.py`, `nifty-pulse/src/data_download.py`, `src/components/ModelsFeaturesView.tsx`)
+- Added `select_active_model_features()` to drop all 5 zero-variance delivery numeric columns + `has_delivery_data` when `coverage_pct < 5.0%` and log them in `excluded_features_detail` (wired in `src/pipeline.py` and `--keep-unavailable-delivery` override flag).
+- Added `load_manual_delivery_csvs()` scanning `data/raw/nse_delivery_manual/` so user-downloaded NSE bhavdata/MTO files re-enable delivery features automatically with zero synthetic data.
+- Added an honest **Unavailable Settlement Features Excluded from Model Inputs** notice inside `ModelsFeaturesView.tsx`.
+
+### 3. Expandable Universe & Dataset Scale Math (`nifty-pulse/src/config.py`, `nifty-pulse/src/data_download.py`, `nifty-pulse/scripts/run_pipeline.py`)
+- Added `--universe {core55,nifty200,nifty500}` backed by `load_nse_index_constituents()` (official `niftyindices.com` CSV or local CSV path) and sector mapping (`NSE_INDUSTRY_TO_BUCKET`), scaling download batch size when `len(universe) > 100`.
+- Documented exact row math: `core55 = 138,784`, `nifty200 ≈ 504,600`, `nifty500 ≈ 1,261,500`, vs `yfinance 1h 55 stocks ≈ 192,500` (capped at 730 calendar days).
+
+### 4. Notebook Rebuilds & Error Audit (`nifty-pulse/notebooks/01..05_*.ipynb`, `nifty-pulse/src/models.py`, `nifty-pulse/tests/test_pipeline_integrity.py`)
+- Added `build_prediction_error_audit()` (top-10 FP/FN tables, sector error rates, 10-bin calibration curve) to `src/models.py`.
+- Rebuilt all 5 notebooks (`nbformat 4.5`, 7–8 code cells each, clean `outputs: []` and `execution_count: null`, AST-verified) with target distribution histograms + KDE, lower-triangle top-20 correlation heatmap, ROC + reliability diagram, FP/FN error analysis, and holding-period × rank-buffer heatmaps.
+- Added 5 new Python unit tests in `tests/test_pipeline_integrity.py` (syntax/AST-verified; scientific Python runtime execution unavailable in this stdlib-only container without `pip`).
+
+---
+
+## Previous Updates (Sector Exposure Breakdown Chart & Quantitative Metrics)
 
 ### 0. Strategy Results Sector Exposure Breakdown (`src/components/SectorExposureChart.tsx`, `src/utils/sectorAllocation.ts`, `src/utils/sectorAllocation.test.ts`, `src/components/OverviewView.tsx`)
 - Added **Fig 2. Sector Exposure & Capital Allocation Across NSE Industry Buckets** directly inside `01 — Results`, synced live with the `Last 3 days`, `Last 3 months`, `Last 6 months`, and `Last 1 year` date-range filter.
@@ -28,7 +52,7 @@
 - Removed unused legacy repository UI module (`src/components/RepositoryView.tsx`) while keeping all project files, notebooks, and tests intact on disk.
 
 ### 2. Self-Hosted Editorial Typography & Dual Theme Tokens (`index.html`, `src/index.css`, `public/fonts/`)
-- Bundled self-hosted `.woff2` subsets (`Fraunces`, `DM Sans`, `JetBrains Mono`) in `public/fonts/` with zero external Google Fonts CDN calls and preloaded critical font faces in `index.html`.
+- Bundled self-hosted `.woff2` subsets (`Fraunces`, `DM Sans`, `JetBrains Mono`) in `public/fonts/` and preloaded critical font faces in `index.html`.
 - Implemented dual semantic CSS variable palettes for **Light Paper** (`#FAF9F6`/`#FFFFFF` + `#1E3A5F` deep lapis accent) and **Dark Ink** (`#0D0F12`/`#13161B` + `#7BA6D9` steel accent), defaulting to `prefers-color-scheme` with a pre-paint FOUC guard and persistent `Light Paper` / `Dark Ink` toggle.
 
 ### 3. Interactive Stepped Pipeline Diagram & Unit Tests (`src/components/PipelineDiagram.tsx`, `src/utils/pipelineStages.ts`, `src/utils/editorialNavigation.ts`)
@@ -56,7 +80,7 @@
   - Historical 95% Daily VaR & 95% Daily CVaR (Expected Shortfall)
   - Sortino Ratio, Calmar Ratio, Max Drawdown, Max Drawdown Duration (longest consecutive underwater trading days)
   - Market Beta vs Nifty 50 (`^NSEI`) and quantitative Risk Tier (`Low`, `Moderate`, `Elevated`)
-  - Window scope toggle between **Full OOS (597d)** and the active **Google-style Date-Range Filter**
+  - Window scope toggle between **Full OOS (597d)** and the active **Date-Range Filter**
 - Added a **4×4 Pairwise Strategy Correlation Matrix** (Pearson daily return correlation across Market-Neutral Long-Short, Top-K Momentum, Vol-Filtered Risk-Managed, and Nifty 50) highlighting low-correlation diversification (`|r| < 0.20`).
 - Added a **Strategy × Market Regime Excess Alpha Matrix** comparing all three strategies side-by-side across Bull Trend, Sideways, and High-VIX Stress regimes.
 

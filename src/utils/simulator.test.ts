@@ -124,3 +124,101 @@ test('transaction costs reduce net equity on identical trades', () => {
   assert.equal(formatInr(1_000_000), '₹10,00,000');
   assert.equal(formatSignedPct(2.36), '+2.36%');
 });
+
+test('retainHeld and rankExitBuffer cut friction and round trips vs legacy forced-churn', () => {
+  const rotatingPayload: SimulatorPayload = {
+    holding_period_days: 5,
+    initial_capital_inr: 1_000_000,
+    rebalance_periods: [
+      {
+        d: '2025-01-01',
+        ed: '2025-01-08',
+        vz: 0.2,
+        bm: 0.01,
+        c: [
+          { t: 'AAA', s: 'IT', p: 0.62, r: 0.02, m: -0.005, v: 0.2 },
+          { t: 'BBB', s: 'IT', p: 0.60, r: 0.01, m: -0.005, v: 0.2 },
+          { t: 'CCC', s: 'Energy', p: 0.58, r: 0.01, m: -0.005, v: 0.2 },
+        ],
+      },
+      {
+        d: '2025-01-08',
+        ed: '2025-01-15',
+        vz: 0.2,
+        bm: 0.0,
+        c: [
+          // CCC edges ahead of BBB; with buf=1 BBB stays retained
+          { t: 'AAA', s: 'IT', p: 0.63, r: 0.015, m: -0.005, v: 0.2 },
+          { t: 'CCC', s: 'Energy', p: 0.60, r: 0.01, m: -0.005, v: 0.2 },
+          { t: 'BBB', s: 'IT', p: 0.59, r: 0.01, m: -0.005, v: 0.2 },
+        ],
+      },
+      {
+        d: '2025-01-15',
+        ed: '2025-01-22',
+        vz: 0.2,
+        bm: 0.005,
+        c: [
+          { t: 'AAA', s: 'IT', p: 0.61, r: 0.01, m: -0.005, v: 0.2 },
+          { t: 'BBB', s: 'IT', p: 0.60, r: 0.01, m: -0.005, v: 0.2 },
+          { t: 'CCC', s: 'Energy', p: 0.58, r: 0.01, m: -0.005, v: 0.2 },
+        ],
+      },
+    ],
+  };
+
+  const legacy = simulateCustomStrategy(rotatingPayload, {
+    mode: 'prob_topk',
+    threshold: 0.55,
+    maxPositions: 2,
+    costBpsPerSide: 15,
+    stopLossPct: null,
+    useVixFilter: false,
+    minBreadth: 1,
+    rebalanceEveryPeriods: 1,
+    rankExitBuffer: 0,
+    retainHeld: false,
+  });
+  const retainBuf0 = simulateCustomStrategy(rotatingPayload, {
+    mode: 'prob_topk',
+    threshold: 0.55,
+    maxPositions: 2,
+    costBpsPerSide: 15,
+    stopLossPct: null,
+    useVixFilter: false,
+    minBreadth: 1,
+    rebalanceEveryPeriods: 1,
+    rankExitBuffer: 0,
+    retainHeld: true,
+  });
+  const retainBuf1 = simulateCustomStrategy(rotatingPayload, {
+    mode: 'prob_topk',
+    threshold: 0.55,
+    maxPositions: 2,
+    costBpsPerSide: 15,
+    stopLossPct: null,
+    useVixFilter: false,
+    minBreadth: 1,
+    rebalanceEveryPeriods: 1,
+    rankExitBuffer: 1,
+    retainHeld: true,
+  });
+  const hold10d = simulateCustomStrategy(rotatingPayload, {
+    mode: 'prob_topk',
+    threshold: 0.55,
+    maxPositions: 2,
+    costBpsPerSide: 15,
+    stopLossPct: null,
+    useVixFilter: false,
+    minBreadth: 1,
+    rebalanceEveryPeriods: 2,
+    rankExitBuffer: 0,
+    retainHeld: true,
+  });
+
+  assert.ok(retainBuf0.totalCostPaidInr < legacy.totalCostPaidInr);
+  assert.ok(retainBuf1.totalCostPaidInr < retainBuf0.totalCostPaidInr);
+  assert.equal(retainBuf1.totalTrades, 2);
+  assert.equal(hold10d.totalTrades, 2);
+  assert.ok(hold10d.totalCostPaidInr < legacy.totalCostPaidInr);
+});

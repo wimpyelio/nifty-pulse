@@ -24,15 +24,24 @@ from src.config import (
     INITIAL_CAPITAL_INR,
     KILL_SWITCH_MIN_BREADTH,
     KILL_SWITCH_PROB_FLOOR,
+    MIN_DELIVERY_COVERAGE_PCT,
     MONTE_CARLO_RUNS,
     PREDICTIONS_DIR,
     RANDOM_SEED,
+    RANK_EXIT_BUFFER_DEFAULT,
     REPORTS_DIR,
     TRANSACTION_COST_BPS_PER_SIDE,
+    UNIVERSE_TIER_DEFAULT,
     ensure_directories,
 )
 from src.data_download import load_all_data
-from src.features import MAGNITUDE_TARGET, PRIMARY_TARGET, build_unified_features, run_eda
+from src.features import (
+    MAGNITUDE_TARGET,
+    PRIMARY_TARGET,
+    build_unified_features,
+    run_eda,
+    select_active_model_features,
+)
 from src.models import predict_with_saved_model, train_and_evaluate_models
 from src.strategies import run_all_strategies
 
@@ -94,12 +103,18 @@ def _export_simulator_payload(test_pred_df: pd.DataFrame) -> dict[str, Any]:
 def predict_as_of(
     as_of_date: str,
     mode: Literal["live", "offline"] = "offline",
+    universe_tier: str = UNIVERSE_TIER_DEFAULT,
     model_artifact_path: Path | None = None,
     save_outputs: bool = False,
 ) -> dict[str, Any]:
     """Build causal features strictly <= as_of_date and score using saved model artifacts without retraining."""
     ensure_directories()
-    raw_data = load_all_data(mode=mode, incremental=False, as_of_date=as_of_date)
+    raw_data = load_all_data(
+        mode=mode,
+        incremental=False,
+        as_of_date=as_of_date,
+        universe_tier=universe_tier,
+    )
     unified_df, to_predict, numeric_cols, dummies_cols = build_unified_features(
         equities_df=raw_data["equities"],
         benchmark_df=raw_data["benchmark"],
@@ -148,23 +163,40 @@ def run_pipeline(
     incremental: bool = False,
     skip_tuning: bool = False,
     as_of_date: str | None = None,
+    universe_tier: str = UNIVERSE_TIER_DEFAULT,
+    holding_period_days: int = HOLDING_PERIOD_DAYS,
+    rank_exit_buffer: int = RANK_EXIT_BUFFER_DEFAULT,
+    retain_held: bool = True,
+    exclude_unavailable_delivery: bool = True,
     run_monte_carlo: bool = True,
+    include_turnover_ablation: bool = True,
     save_outputs: bool = True,
     model_artifact_path: Path | None = None,
 ) -> dict[str, Any]:
     """Execute the full Nifty Pulse research pipeline end-to-end and persist outputs."""
     ensure_directories()
     logger.info(
-        "Starting Nifty Pulse pipeline | mode=%s | incremental=%s | skip_tuning=%s | as_of=%s | seed=%d",
+        "Starting Nifty Pulse pipeline | mode=%s | universe=%s | incremental=%s | "
+        "hold=%dd | buf=%d | retain=%s | excl_deliv=%s | skip_tuning=%s | as_of=%s | seed=%d",
         mode,
+        universe_tier,
         incremental,
+        holding_period_days,
+        rank_exit_buffer,
+        retain_held,
+        exclude_unavailable_delivery,
         skip_tuning,
         as_of_date or "latest",
         RANDOM_SEED,
     )
 
     # 1. Ingestion (optionally truncated to Date <= as_of_date)
-    raw_data = load_all_data(mode=mode, incremental=incremental, as_of_date=as_of_date)
+    raw_data = load_all_data(
+        mode=mode,
+        incremental=incremental,
+        as_of_date=as_of_date,
+        universe_tier=universe_tier,
+    )
 
     # 2. Unified Feature Engineering & EDA
     unified_df, to_predict, numeric_cols, dummies_cols = build_unified_features(
@@ -175,13 +207,31 @@ def run_pipeline(
         delivery_df=raw_data.get("delivery"),
         save=save_outputs,
     )
+    active_numeric, active_dummies, excluded_features = select_active_model_features(
+        unified_df,
+        numeric_cols,
+        dummies_cols,
+        min_delivery_coverage_pct=(
+            MIN_DELIVERY_COVERAGE_PCT if exclude_unavailable_delivery else 0.0
+        ),
+    )
     eda_summary = run_eda(unified_df, numeric_cols, dummies_cols)
     if save_outputs:
         with open(REPORTS_DIR / "eda_summary.json", "w", encoding="utf-8") as fh:
             json.dump(eda_summary, fh, indent=2)
 
     # 3. Modeling, Magnitude Ranking & Semi-Annual Walk-Forward Retraining
-    feature_cols = numeric_cols + dummies_cols
+    if exclude_unavailable_delivery:
+        feature_cols = active_numeric + active_dummies
+    else:
+        feature_cols = numeric_cols + dummies_cols
+    logger.info(
+        "Model feature matrix: %d active (%d numeric + %d dummies), %d excluded",
+        len(feature_cols),
+        len(active_numeric) if exclude_unavailable_delivery else len(numeric_cols),
+        len(active_dummies) if exclude_unavailable_delivery else len(dummies_cols),
+        len(excluded_features) if exclude_unavailable_delivery else 0,
+    )
     model_output = train_and_evaluate_models(
         unified_df=unified_df,
         feature_cols=feature_cols,
@@ -199,7 +249,11 @@ def run_pipeline(
             test_pred_df=test_pred_df,
             threshold=model_output["best_threshold"],
             wf_test_pred_df=wf_test_pred_df,
+            holding_period_days=holding_period_days,
+            rank_exit_buffer=rank_exit_buffer,
+            retain_held=retain_held,
             run_monte_carlo=run_monte_carlo,
+            include_turnover_ablation=include_turnover_ablation,
             save_artifacts=save_outputs,
         )
 
@@ -221,10 +275,14 @@ def run_pipeline(
         "config": {
             "primary_target": PRIMARY_TARGET,
             "magnitude_target": MAGNITUDE_TARGET,
+            "universe_tier": universe_tier,
             "initial_capital_inr": INITIAL_CAPITAL_INR,
             "cash_rate_annual": INDIA_RISK_FREE_RATE,
             "transaction_cost_bps_per_side": TRANSACTION_COST_BPS_PER_SIDE,
-            "holding_period_days": HOLDING_PERIOD_DAYS,
+            "holding_period_days": holding_period_days,
+            "rank_exit_buffer": rank_exit_buffer,
+            "retain_held": retain_held,
+            "exclude_unavailable_delivery": exclude_unavailable_delivery,
             "kill_switch_prob_floor": KILL_SWITCH_PROB_FLOOR,
             "kill_switch_min_breadth": KILL_SWITCH_MIN_BREADTH,
             "monte_carlo_runs": MONTE_CARLO_RUNS if run_monte_carlo else 0,
@@ -235,6 +293,11 @@ def run_pipeline(
             "TO_PREDICT": to_predict,
             "NUMERIC": numeric_cols,
             "DUMMIES": dummies_cols,
+            "ACTIVE_NUMERIC": active_numeric,
+            "ACTIVE_DUMMIES": active_dummies,
+            "ACTIVE_MODEL_FEATURES": feature_cols,
+            "EXCLUDED_FEATURES": [item["feature"] for item in excluded_features],
+            "excluded_features_detail": excluded_features,
         },
         "eda": eda_summary,
         "splits": model_output["splits"],
@@ -248,6 +311,7 @@ def run_pipeline(
             "model_artifact_path": model_output["model_artifact_path"],
             "models": model_output["models"],
             "chosen_model_precision_breakdown": model_output["chosen_model_precision_breakdown"],
+            "prediction_error_audit": model_output.get("prediction_error_audit", {}),
             "walk_forward": {
                 "enabled": model_output["walk_forward"]["enabled"],
                 "metrics": model_output["walk_forward"]["metrics"],

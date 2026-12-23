@@ -270,6 +270,114 @@ def _evaluate_magnitude(df_eval: pd.DataFrame, preds: np.ndarray) -> dict[str, f
     }
 
 
+def build_prediction_error_audit(
+    df_eval: pd.DataFrame,
+    probs: np.ndarray,
+    threshold: float,
+    max_examples: int = 10,
+) -> dict[str, Any]:
+    """Return concrete OOS prediction errors (worst FP/FN), calibration bins, and sector error rates."""
+    if df_eval.empty or len(probs) == 0 or PRIMARY_TARGET not in df_eval.columns:
+        return {
+            "total_evaluated": 0,
+            "accuracy_pct": 0.0,
+            "false_positives": [],
+            "false_negatives": [],
+            "sector_error_rates": [],
+            "calibration_bins": [],
+        }
+
+    audit = df_eval[
+        [
+            c
+            for c in ("Date", "Ticker", "Sector", "Close", "target_ret_5d", "target_excess_ret_5d", PRIMARY_TARGET)
+            if c in df_eval.columns
+        ]
+    ].copy()
+    audit["pred_prob"] = np.asarray(probs, dtype=float)
+    audit["pred_label"] = (audit["pred_prob"] >= threshold).astype(int)
+    audit["actual_label"] = audit[PRIMARY_TARGET].astype(int)
+    audit["is_error"] = (audit["pred_label"] != audit["actual_label"]).astype(int)
+
+    def _fmt_rows(sub: pd.DataFrame) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for _, r in sub.iterrows():
+            out.append(
+                {
+                    "date": pd.Timestamp(r["Date"]).strftime("%Y-%m-%d"),
+                    "ticker": str(r["Ticker"]),
+                    "sector": str(r.get("Sector", "Unknown")),
+                    "close_inr": round(float(r.get("Close", 0.0)), 2),
+                    "pred_prob": round(float(r["pred_prob"]), 4),
+                    "actual_label": int(r["actual_label"]),
+                    "actual_ret_5d_pct": round(float(r.get("target_ret_5d", 0.0)) * 100.0, 2),
+                    "actual_excess_5d_pct": round(float(r.get("target_excess_ret_5d", 0.0)) * 100.0, 2),
+                }
+            )
+        return out
+
+    # Highest-confidence False Positives (predicted LONG >= tau, lagged Nifty badly)
+    fp_df = (
+        audit[(audit["pred_label"] == 1) & (audit["actual_label"] == 0)]
+        .sort_values(["pred_prob", "target_excess_ret_5d"], ascending=[False, True])
+        .head(max_examples)
+    )
+    # Highest-confidence False Negatives (predicted NOT LONG < tau, beat Nifty strongly)
+    fn_df = (
+        audit[(audit["pred_label"] == 0) & (audit["actual_label"] == 1)]
+        .sort_values(["pred_prob", "target_excess_ret_5d"], ascending=[True, False])
+        .head(max_examples)
+    )
+
+    sec_rows: list[dict[str, Any]] = []
+    if "Sector" in audit.columns:
+        grouped = (
+            audit.groupby("Sector")
+            .agg(
+                samples=("is_error", "count"),
+                error_rate=("is_error", "mean"),
+                fp_count=("pred_label", lambda s: int(((s == 1) & (audit.loc[s.index, "actual_label"] == 0)).sum())),
+                fn_count=("pred_label", lambda s: int(((s == 0) & (audit.loc[s.index, "actual_label"] == 1)).sum())),
+            )
+            .reset_index()
+            .sort_values("error_rate", ascending=False)
+        )
+        for _, r in grouped.iterrows():
+            sec_rows.append(
+                {
+                    "sector": str(r["Sector"]),
+                    "samples": int(r["samples"]),
+                    "error_rate_pct": round(float(r["error_rate"]) * 100.0, 2),
+                    "fp_count": int(r["fp_count"]),
+                    "fn_count": int(r["fn_count"]),
+                }
+            )
+
+    # 10 quantile calibration bins for reliability diagram
+    cal_rows: list[dict[str, Any]] = []
+    try:
+        audit["_bin"] = pd.qcut(audit["pred_prob"], q=10, duplicates="drop")
+        for _, grp in audit.groupby("_bin", observed=True):
+            cal_rows.append(
+                {
+                    "mean_pred_prob": round(float(grp["pred_prob"].mean()), 4),
+                    "observed_pos_rate": round(float(grp["actual_label"].mean()), 4),
+                    "count": int(len(grp)),
+                }
+            )
+    except ValueError:
+        pass
+
+    return {
+        "total_evaluated": int(len(audit)),
+        "accuracy_pct": round(float((1.0 - audit["is_error"].mean()) * 100.0), 2),
+        "false_positives": _fmt_rows(fp_df),
+        "false_negatives": _fmt_rows(fn_df),
+        "sector_error_rates": sec_rows,
+        "calibration_bins": cal_rows,
+    }
+
+
 def _time_series_cv_score(
     model_builder: Any,
     X_train: np.ndarray,
@@ -947,6 +1055,12 @@ def train_and_evaluate_models(
             rank_scores=best_test_rank,
         ),
     }
+    prediction_error_audit = build_prediction_error_audit(
+        test_df,
+        best_test_probs,
+        best_threshold,
+        max_examples=10,
+    )
     best_entry["test"].update(
         {
             "raw_up_precision_at_top10_pct": chosen_precision_breakdown["raw_up_precision_at_top10_pct"],
@@ -1080,6 +1194,7 @@ def train_and_evaluate_models(
         },
         "models": model_results,
         "chosen_model_precision_breakdown": chosen_precision_breakdown,
+        "prediction_error_audit": prediction_error_audit,
         "feature_importances": feature_importances,
         "test_predictions_df": test_pred_df,
         "latest_signals_df": latest_signals_df,

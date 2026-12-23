@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import type { SimulatorPayload } from '../types/nifty';
 import type { DateRangeOption } from '../utils/dateRange';
 import {
@@ -16,11 +16,20 @@ import {
 import { EquityChart } from './EquityChart';
 import { SpecSheetSection } from './SpecSheetSection';
 
+export interface SimulatorPresetRequest {
+  seq: number;
+  reset?: boolean;
+  params?: Partial<SimParams>;
+}
+
 interface SimulatorViewProps {
   payload: SimulatorPayload;
   defaultThreshold: number;
   dateRange: DateRangeOption;
   onDateRangeChange: (next: DateRangeOption) => void;
+  presetRequest?: SimulatorPresetRequest | null;
+  isPinned?: boolean;
+  onTogglePin?: (sectionId: string) => void;
 }
 
 const DEFAULT_PARAMS = (threshold: number): SimParams => ({
@@ -31,7 +40,19 @@ const DEFAULT_PARAMS = (threshold: number): SimParams => ({
   stopLossPct: -0.04,
   useVixFilter: true,
   minBreadth: 3,
+  rebalanceEveryPeriods: 1,
+  rankExitBuffer: 0,
+  retainHeld: true,
 });
+
+const HOLD_OPTIONS: Array<{ value: 1 | 2 | 3 | 4; label: string }> = [
+  { value: 1, label: '5d' },
+  { value: 2, label: '10d' },
+  { value: 3, label: '15d' },
+  { value: 4, label: '20d' },
+];
+
+const BUFFER_OPTIONS = [0, 5, 10, 15] as const;
 
 function sensitivityHeatStyle(cagrPct: number): CSSProperties {
   if (cagrPct >= 0.5) {
@@ -51,13 +72,91 @@ export function SimulatorView({
   defaultThreshold,
   dateRange,
   onDateRangeChange,
+  presetRequest,
+  isPinned,
+  onTogglePin,
 }: SimulatorViewProps) {
   const [params, setParams] = useState<SimParams>(() => DEFAULT_PARAMS(defaultThreshold));
+
+  useEffect(() => {
+    if (!presetRequest) return;
+    if (presetRequest.reset) {
+      setParams(DEFAULT_PARAMS(defaultThreshold));
+    } else if (presetRequest.params) {
+      setParams((prev) => ({ ...prev, ...presetRequest.params }));
+    }
+  }, [presetRequest, defaultThreshold]);
 
   const result = useMemo(
     () => simulateCustomStrategy(payload, params),
     [payload, params],
   );
+
+  const legacyBaseline = useMemo(
+    () =>
+      simulateCustomStrategy(payload, {
+        ...params,
+        rebalanceEveryPeriods: 1,
+        rankExitBuffer: 0,
+        retainHeld: false,
+      }),
+    [
+      payload,
+      params.mode,
+      params.threshold,
+      params.maxPositions,
+      params.costBpsPerSide,
+      params.stopLossPct,
+      params.useVixFilter,
+      params.minBreadth,
+    ],
+  );
+
+  const turnoverAblation = useMemo(() => {
+    const configs: Array<{
+      label: string;
+      rebal: 1 | 2 | 3 | 4;
+      buf: number;
+      retain: boolean;
+    }> = [
+      { label: '5d forced-churn (legacy)', rebal: 1, buf: 0, retain: false },
+      { label: '5d retain · buf 0', rebal: 1, buf: 0, retain: true },
+      { label: '5d retain · buf 10', rebal: 1, buf: 10, retain: true },
+      { label: '10d retain · buf 0', rebal: 2, buf: 0, retain: true },
+      { label: '10d retain · buf 10', rebal: 2, buf: 10, retain: true },
+      { label: '15d retain · buf 10', rebal: 3, buf: 10, retain: true },
+      { label: '20d retain · buf 0', rebal: 4, buf: 0, retain: true },
+    ];
+    const rows = configs.map((cfg) => {
+      const sim = simulateCustomStrategy(payload, {
+        ...params,
+        rebalanceEveryPeriods: cfg.rebal,
+        rankExitBuffer: cfg.buf,
+        retainHeld: cfg.retain,
+      });
+      return { ...cfg, sim };
+    });
+    const baseCost = rows[0]?.sim.totalCostPaidInr || 0;
+    return rows.map((r) => ({
+      ...r,
+      savedPct: baseCost > 0 ? ((baseCost - r.sim.totalCostPaidInr) / baseCost) * 100 : 0,
+    }));
+  }, [
+    payload,
+    params.mode,
+    params.threshold,
+    params.maxPositions,
+    params.costBpsPerSide,
+    params.stopLossPct,
+    params.useVixFilter,
+    params.minBreadth,
+  ]);
+
+  const costSavedInr = legacyBaseline.totalCostPaidInr - result.totalCostPaidInr;
+  const costSavedPct =
+    legacyBaseline.totalCostPaidInr > 0
+      ? (costSavedInr / legacyBaseline.totalCostPaidInr) * 100
+      : 0;
 
   const sensitivityGrid = useMemo(
     () =>
@@ -74,6 +173,9 @@ export function SimulatorView({
       params.stopLossPct,
       params.useVixFilter,
       params.minBreadth,
+      params.rebalanceEveryPeriods,
+      params.rankExitBuffer,
+      params.retainHeld,
     ],
   );
 
@@ -105,6 +207,8 @@ export function SimulatorView({
       number="06"
       title="Strategy Simulator & Cost Sensitivity"
       description={`Interactive stress test over ${payload.rebalance_periods.length} weekly out-of-sample rebalance periods and 55 NSE stocks. Adjust parameters or click any Cost × Threshold matrix cell below.`}
+      isPinned={isPinned}
+      onTogglePin={onTogglePin}
     >
       <div className="max-w-[1060px] space-y-8">
         {/* Reset action bar */}
@@ -145,9 +249,9 @@ export function SimulatorView({
                   }
                   className="w-full rounded-sm border border-[var(--rule-strong)] bg-[var(--surface)] px-3 py-2 text-xs sm:text-sm text-[var(--ink)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
                 >
-                  <option value="prob_topk">Probability Top-K Momentum (Long)</option>
-                  <option value="vol_filtered">Vol-Filtered Risk-Managed (Inv-Vol Long)</option>
-                  <option value="long_short">Market-Neutral Long-Short Spread</option>
+                  <option value="prob_topk">Top-K Momentum (Long)</option>
+                  <option value="vol_filtered">Vol-Filtered (Inv-Vol Long)</option>
+                  <option value="long_short">Long-Short Spread</option>
                 </select>
               </div>
 
@@ -271,7 +375,80 @@ export function SimulatorView({
                 </div>
               </div>
 
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-medium text-[var(--ink-secondary)]">Holding Horizon</span>
+                  <span className="num text-[var(--ink-muted)]">
+                    {(params.rebalanceEveryPeriods ?? 1) * 5} trading days
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1 p-0.5 bg-[var(--surface-subtle)] border border-[var(--rule)] rounded-sm" role="group" aria-label="Holding horizon">
+                  {HOLD_OPTIONS.map((opt) => {
+                    const active = (params.rebalanceEveryPeriods ?? 1) === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        data-testid={`hold-btn-${opt.label}`}
+                        onClick={() => setParams((p) => ({ ...p, rebalanceEveryPeriods: opt.value }))}
+                        className={`py-1 text-xs font-medium rounded-xs cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[var(--surface)] text-[var(--accent)] border border-[var(--rule-strong)]'
+                            : 'text-[var(--ink-muted)] hover:text-[var(--ink)] border border-transparent'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs mb-1.5">
+                  <span className="font-medium text-[var(--ink-secondary)]">Rank Hysteresis Buffer</span>
+                  <span className="num text-[var(--ink-muted)]">
+                    Keep Top {params.maxPositions + (params.rankExitBuffer ?? 0)}
+                  </span>
+                </div>
+                <div className="grid grid-cols-4 gap-1 p-0.5 bg-[var(--surface-subtle)] border border-[var(--rule)] rounded-sm" role="group" aria-label="Rank hysteresis buffer">
+                  {BUFFER_OPTIONS.map((buf) => {
+                    const active = (params.rankExitBuffer ?? 0) === buf;
+                    return (
+                      <button
+                        key={buf}
+                        type="button"
+                        data-testid={`buf-btn-${buf}`}
+                        onClick={() => setParams((p) => ({ ...p, rankExitBuffer: buf }))}
+                        className={`py-1 text-xs font-medium rounded-xs cursor-pointer transition-colors ${
+                          active
+                            ? 'bg-[var(--surface)] text-[var(--accent)] border border-[var(--rule-strong)]'
+                            : 'text-[var(--ink-muted)] hover:text-[var(--ink)] border border-transparent'
+                        }`}
+                      >
+                        +{buf}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               <label className="flex items-center justify-between pt-3 border-t border-[var(--rule)] cursor-pointer">
+                <span className="text-xs font-medium text-[var(--ink-secondary)]">
+                  Retain Continuing Positions (No Self-Churn)
+                </span>
+                <input
+                  type="checkbox"
+                  data-testid="toggle-retain-held"
+                  checked={params.retainHeld ?? true}
+                  onChange={(e) =>
+                    setParams((p) => ({ ...p, retainHeld: e.target.checked }))
+                  }
+                  className="h-4 w-4 rounded-xs border-[var(--rule-strong)] accent-[var(--accent)]"
+                />
+              </label>
+
+              <label className="flex items-center justify-between pt-2 border-t border-dashed border-[var(--rule)] cursor-pointer">
                 <span className="text-xs font-medium text-[var(--ink-secondary)]">
                   India VIX Stress Filter (0.5× if VIX z &gt; 1.5)
                 </span>
@@ -347,16 +524,142 @@ export function SimulatorView({
               </div>
             </dl>
 
+            {/* Friction Paid & Cost Savings Strip */}
+            <div
+              data-testid="sim-friction-strip"
+              className="border border-[var(--rule)] bg-[var(--surface-subtle)] rounded-md px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs"
+            >
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
+                <span>
+                  <span className="text-[var(--ink-muted)] mr-1.5">Gross CAGR</span>
+                  <span className="num font-medium text-[var(--ink)]">{formatSignedPct(result.grossCagrPct)}</span>
+                </span>
+                <span>
+                  <span className="text-[var(--ink-muted)] mr-1.5">Friction Paid</span>
+                  <span className="num font-medium text-[var(--neg)]" data-testid="sim-cost-paid">
+                    {formatInr(result.totalCostPaidInr)}
+                  </span>
+                </span>
+                <span>
+                  <span className="text-[var(--ink-muted)] mr-1.5">Turnover</span>
+                  <span className="num font-medium text-[var(--ink)]">{result.turnoverMultiple.toFixed(1)}×</span>
+                </span>
+              </div>
+              <div className="num font-medium">
+                {costSavedInr > 0 ? (
+                  <span style={{ color: 'var(--pos)' }}>
+                    Saves {formatInr(costSavedInr)} ({costSavedPct.toFixed(1)}%) vs 5d forced-churn
+                  </span>
+                ) : costSavedInr < 0 ? (
+                  <span style={{ color: 'var(--neg)' }}>
+                    Adds {formatInr(Math.abs(costSavedInr))} ({Math.abs(costSavedPct).toFixed(1)}%) vs 5d forced-churn
+                  </span>
+                ) : (
+                  <span className="text-[var(--ink-muted)]">
+                    Baseline 5d forced-churn ({formatInr(legacyBaseline.totalCostPaidInr)})
+                  </span>
+                )}
+              </div>
+            </div>
+
             <EquityChart
               dates={chartDates}
               series={chartSeries}
               title="Fig 2. Live Simulated Equity Curve vs Nifty 50"
-              subtitle={`Synced with active date range · ${params.costBpsPerSide * 2} bps round-trip friction`}
+              subtitle={`Synced with active date range · ${(params.rebalanceEveryPeriods ?? 1) * 5}d hold · buf +${params.rankExitBuffer ?? 0} · ${params.costBpsPerSide * 2} bps RT`}
               height={280}
               dateRange={dateRange}
               onDateRangeChange={onDateRangeChange}
               showInlineRangeBar
             />
+          </div>
+        </div>
+
+        {/* Turnover & Holding-Period Ablation Table */}
+        <div className="border border-[var(--rule)] bg-[var(--surface)] rounded-md overflow-hidden">
+          <div className="px-4 py-3.5 border-b border-[var(--rule)] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-semibold text-[var(--ink)]">
+                Turnover Reduction Ablation (Live on Active Strategy)
+              </h3>
+              <p className="text-xs text-[var(--ink-muted)] mt-0.5">
+                Diagnostic test-window grid. Select production holding horizon &amp; hysteresis buffer strictly on Validation (2023–2024) to avoid hindsight bias.
+              </p>
+            </div>
+            <span className="num text-xs text-[var(--ink-muted)] whitespace-nowrap">
+              Click a row to apply
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr className="border-b border-[var(--rule)] bg-[var(--surface-subtle)] text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                  <th className="sticky-col bg-[var(--surface-subtle)] py-2.5 px-4 border-r border-[var(--rule)]">Configuration</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Gross CAGR</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Net CAGR</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Friction (₹)</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Cost Saved</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Sharpe</th>
+                  <th className="py-2.5 px-3 text-right whitespace-nowrap">Max DD</th>
+                  <th className="py-2.5 px-4 text-right whitespace-nowrap">Trades</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[var(--rule)]">
+                {turnoverAblation.map((row) => {
+                  const selected =
+                    (params.rebalanceEveryPeriods ?? 1) === row.rebal &&
+                    (params.rankExitBuffer ?? 0) === row.buf &&
+                    (params.retainHeld ?? true) === row.retain;
+                  return (
+                    <tr
+                      key={row.label}
+                      onClick={() =>
+                        setParams((p) => ({
+                          ...p,
+                          rebalanceEveryPeriods: row.rebal,
+                          rankExitBuffer: row.buf,
+                          retainHeld: row.retain,
+                        }))
+                      }
+                      style={selected ? { backgroundColor: 'var(--accent-tint)' } : undefined}
+                      className="cursor-pointer hover:bg-[var(--surface-subtle)] transition-colors"
+                    >
+                      <td className="sticky-col py-2.5 px-4 font-medium text-[var(--ink)] whitespace-nowrap border-r border-[var(--rule)]"
+                          style={{ backgroundColor: selected ? 'var(--surface-subtle)' : 'var(--surface)' }}>
+                        {row.label}
+                      </td>
+                      <td className="py-2.5 px-3 text-right num text-[var(--ink-secondary)]">
+                        {formatSignedPct(row.sim.grossCagrPct)}
+                      </td>
+                      <td
+                        className="py-2.5 px-3 text-right num font-medium"
+                        style={{ color: row.sim.cagrPct >= 0 ? 'var(--pos)' : 'var(--neg)' }}
+                      >
+                        {formatSignedPct(row.sim.cagrPct)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right num text-[var(--ink-secondary)]">
+                        {formatInr(row.sim.totalCostPaidInr)}
+                      </td>
+                      <td
+                        className="py-2.5 px-3 text-right num font-medium"
+                        style={{ color: row.savedPct > 0 ? 'var(--pos)' : 'var(--ink-muted)' }}
+                      >
+                        {row.savedPct > 0 ? `-${row.savedPct.toFixed(1)}%` : '—'}
+                      </td>
+                      <td className="py-2.5 px-3 text-right num text-[var(--ink)]">
+                        {row.sim.sharpeRatio.toFixed(3)}
+                      </td>
+                      <td className="py-2.5 px-3 text-right num" style={{ color: 'var(--neg)' }}>
+                        {formatSignedPct(row.sim.maxDrawdownPct)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right num text-[var(--ink-muted)]">
+                        {row.sim.totalTrades}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         </div>
 
@@ -445,7 +748,7 @@ export function SimulatorView({
                 Simulated Trade Ledger (Latest 25 of {result.totalTrades} Trades)
               </h3>
               <p className="text-xs text-[var(--ink-muted)] mt-0.5">
-                Realized 5-day net returns after {params.costBpsPerSide * 2} bps round-trip costs.
+                Realized holding-period net returns ({(params.rebalanceEveryPeriods ?? 1) * 5}d cadence, earlier on stops) after {params.costBpsPerSide * 2} bps round-trip costs.
               </p>
             </div>
           </div>

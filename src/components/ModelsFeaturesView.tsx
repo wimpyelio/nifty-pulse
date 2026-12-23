@@ -317,7 +317,48 @@ export function ModelsFeaturesBlock({ summary }: ModelsFeaturesViewProps) {
         </div>
       </div>
 
-      {/* Searchable 72-Column Feature Dictionary */}
+      {/* Unavailable NSE Delivery Features Audit Notice */}
+      {(!eda.delivery_coverage || eda.delivery_coverage.coverage_pct < 5) && (() => {
+        const hasCoverageField = Boolean(eda.delivery_coverage);
+        const hasDeliveryColsInDict = feature_groups.NUMERIC.some((c) => c.includes('delivery'));
+        const activeNumCount = hasDeliveryColsInDict
+          ? Math.max(0, feature_groups.NUMERIC.length - 5)
+          : feature_groups.NUMERIC.length;
+        const activeDumCount = hasDeliveryColsInDict && feature_groups.DUMMIES.includes('has_delivery_data')
+          ? Math.max(0, feature_groups.DUMMIES.length - 1)
+          : feature_groups.DUMMIES.length;
+        const covPct = eda.delivery_coverage?.coverage_pct ?? 0;
+        return (
+          <div
+            data-testid="delivery-excluded-notice"
+            className="max-w-[1060px] rounded-xl border border-[var(--surface-warm-border)] bg-[var(--surface-warm)] px-4 py-3.5 text-xs text-[var(--ink-secondary)]"
+          >
+            <p className="font-semibold text-[var(--ink)]">
+              {hasCoverageField
+                ? 'Unavailable Settlement Features Excluded from Model Inputs'
+                : 'Settlement Delivery Features Not Included in This Snapshot'}
+            </p>
+            {hasCoverageField ? (
+              <p className="mt-1 leading-relaxed">
+                NSE bulk delivery archives returned HTTP 403 to automated requests (<span className="num">{covPct.toFixed(1)}%</span> coverage, zero variance). All five delivery numeric columns (
+                <span className="font-mono">delivery_pct</span>,{' '}
+                <span className="font-mono">delivery_zscore_20d</span>,{' '}
+                <span className="font-mono">delivery_vol_divergence</span>,{' '}
+                <span className="font-mono">market_delivery_breadth</span>,{' '}
+                <span className="font-mono">cs_delivery_sector_rank</span>) plus{' '}
+                <span className="font-mono">has_delivery_data</span> are automatically excluded from model training inputs (<span className="num">{activeNumCount}</span> numeric + <span className="num">{activeDumCount}</span> dummies = <span className="num">{activeNumCount + activeDumCount}</span> active). Drop NSE bhavdata CSVs into{' '}
+                <span className="font-mono">data/raw/nse_delivery_manual/</span> to re-enable them without code changes.
+              </p>
+            ) : (
+              <p className="mt-1 leading-relaxed">
+                This <span className="num">{summary.generated_at_utc}</span> snapshot predates NSE bulk delivery ingestion (0 delivery columns present; <span className="num">{activeNumCount}</span> numeric + <span className="num">{activeDumCount}</span> dummies = <span className="num">{activeNumCount + activeDumCount}</span> active model inputs). In the newer <span className="num">2026-12-17</span> repo run, automated NSE delivery requests returned HTTP 403 (<span className="num">0.0%</span> coverage) and were excluded automatically.
+              </p>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Searchable Feature Dictionary */}
       <div className="max-w-[1060px] border border-[var(--rule)] bg-[var(--surface)] rounded-md overflow-hidden">
         <div className="px-4 py-3.5 border-b border-[var(--rule)] flex flex-col md:flex-row md:items-center md:justify-between gap-3">
           <div>

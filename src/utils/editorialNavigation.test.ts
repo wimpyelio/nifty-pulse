@@ -48,7 +48,10 @@ test('buildPipelineStages produces 5 grounded stages from real pipelineSummary J
 
   // Check real numbers from pipelineSummary.json flow through into stage outputs
   assert.ok(stages[0].metrics[0].value.includes('55'));
-  assert.ok(stages[0].metrics[2].value.includes('138'));
+  assert.equal(
+    stages[0].metrics[2].value.replace(/\D/g, ''),
+    String(summary.eda.total_rows),
+  );
   assert.equal(stages[1].metrics[0].value, String(summary.eda.feature_counts.NUMERIC));
   assert.equal(stages[2].metrics[0].value, summary.modeling.best_model_name);
   assert.equal(stages[2].metrics[2].value, summary.modeling.best_threshold.toFixed(2));

@@ -23,6 +23,7 @@ RAW_BENCHMARK_PATH: Path = RAW_DATA_DIR / "nifty50_benchmark.parquet"
 RAW_MACRO_PATH: Path = RAW_DATA_DIR / "macro_cross_assets.parquet"
 RAW_WORLDBANK_PATH: Path = RAW_DATA_DIR / "worldbank_india_macro.parquet"
 RAW_DELIVERY_PATH: Path = RAW_DATA_DIR / "nse_delivery.parquet"
+RAW_DELIVERY_MANUAL_DIR: Path = RAW_DATA_DIR / "nse_delivery_manual"
 UNIFIED_DATASET_PATH: Path = PROCESSED_DATA_DIR / "unified_nse_features.parquet"
 
 # ---------------------------------------------------------------------------
@@ -110,6 +111,17 @@ UNIVERSE_SECTOR_MAP: dict[str, str] = {
 NSE_TICKERS: list[str] = sorted(UNIVERSE_SECTOR_MAP.keys())
 ALL_SECTORS: list[str] = sorted(set(UNIVERSE_SECTOR_MAP.values()))
 
+# Expandable free NSE universe tiers (official NIFTY Indices constituent CSVs)
+UNIVERSE_TIER_DEFAULT: str = "core55"
+UNIVERSE_TIERS: tuple[str, ...] = ("core55", "nifty200", "nifty500")
+NSE_INDEX_CSV_URLS: dict[str, str] = {
+    "nifty200": "https://www.niftyindices.com/IndexConstituent/ind_nifty200list.csv",
+    "nifty500": "https://www.niftyindices.com/IndexConstituent/ind_nifty500list.csv",
+}
+# Free yfinance intraday limit: 1h bars are capped at 730 calendar days (~500 NSE sessions)
+YFINANCE_HOURLY_MAX_DAYS: int = 730
+MIN_DELIVERY_COVERAGE_PCT: float = 5.0
+
 # Benchmark & Cross-Asset Macro Tickers (free Yahoo Finance symbols)
 BENCHMARK_TICKER: str = "^NSEI"  # Nifty 50 Index
 MACRO_TICKERS: dict[str, str] = {
@@ -176,6 +188,9 @@ TRANSACTION_COST_BPS_PER_SIDE: float = 15.0
 
 # Strategy 1 (Top-K Momentum) & Strategy 2 (Vol-Filtered Risk Managed)
 HOLDING_PERIOD_DAYS: int = 5
+HOLDING_PERIOD_GRID: list[int] = [5, 10, 15, 20]
+RANK_EXIT_BUFFER_DEFAULT: int = 0
+RANK_EXIT_BUFFER_GRID: list[int] = [0, 5, 10, 15]
 TOP_K_POSITIONS: int = 10
 MAX_CONCURRENT_POSITIONS: int = 10
 STOP_LOSS_PCT: float = -0.04  # -4.0% trade-level protective stop-loss
@@ -198,6 +213,7 @@ def ensure_directories() -> None:
     """Create all project runtime directories if they do not exist."""
     for directory in (
         RAW_DATA_DIR,
+        RAW_DELIVERY_MANUAL_DIR,
         PROCESSED_DATA_DIR,
         MODELS_DIR,
         PREDICTIONS_DIR,
