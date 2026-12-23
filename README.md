@@ -1,5 +1,13 @@
 # Nifty Pulse
 
+<p align="center">
+  <a href="https://nifty-pulse.netlify.app/">Open the live simulation</a>
+</p>
+
+<p align="center">
+  <img src="public/figures/nifty_pulse_hero.jpg" alt="Nifty Pulse quantitative research workbench" width="100%" />
+</p>
+
 Nifty Pulse combines a Python research pipeline for NSE equities with a browser-based workbench for exploring its results.
 
 ## Web workbench
@@ -35,3 +43,5 @@ Raw market data, saved models, and prediction caches are not stored as standalon
 ## Research context
 
 The included reports compare the tested strategies with the Nifty 50 after transaction costs. Historical results are research outputs, not investment advice or a forecast of future performance.
+
+Built by Aditya Patel · [GitHub](https://github.com/wimpyelio) · [LinkedIn](https://www.linkedin.com/in/aditya-patel-75b4553b8/) for the DataTalksClub Stock Markets Analytics Zoomcamp.
