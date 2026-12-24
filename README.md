@@ -3,13 +3,13 @@
 **A predictive trading research system for NSE Indian equities: Python pipeline plus interactive web workbench.**
 
 [![CI](https://github.com/wimpyelio/nifty-pulse/actions/workflows/ci.yml/badge.svg)](https://github.com/wimpyelio/nifty-pulse/actions/workflows/ci.yml)
-[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](requirements.txt)
-[![pandas 2.2+](https://img.shields.io/badge/pandas-2.2%2B-150458?logo=pandas&logoColor=white)](requirements.txt)
-[![scikit-learn 1.5+](https://img.shields.io/badge/scikit--learn-1.5%2B-F7931E?logo=scikitlearn&logoColor=white)](src/models.py)
-[![XGBoost 2.1+](https://img.shields.io/badge/XGBoost-2.1%2B-1F77B4)](src/models.py)
-[![React 19](https://img.shields.io/badge/React-19-087EA4?logo=react&logoColor=white)](../package.json)
-[![TypeScript 7](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)](../tsconfig.json)
-[![Vite 8](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)](../vite.config.ts)
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](nifty-pulse/requirements.txt)
+[![pandas 2.2+](https://img.shields.io/badge/pandas-2.2%2B-150458?logo=pandas&logoColor=white)](nifty-pulse/requirements.txt)
+[![scikit-learn 1.5+](https://img.shields.io/badge/scikit--learn-1.5%2B-F7931E?logo=scikitlearn&logoColor=white)](nifty-pulse/src/models.py)
+[![XGBoost 2.1+](https://img.shields.io/badge/XGBoost-2.1%2B-1F77B4)](nifty-pulse/src/models.py)
+[![React 19](https://img.shields.io/badge/React-19-087EA4?logo=react&logoColor=white)](package.json)
+[![TypeScript 7](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
+[![Vite 8](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)](vite.config.ts)
 [![Live demo](https://img.shields.io/badge/Vercel-live%20demo-000000?logo=vercel&logoColor=white)](https://nifty-pulse-three.vercel.app/)
 [![DataTalksClub SMA Zoomcamp](https://img.shields.io/badge/DataTalksClub-SMA%20Zoomcamp-8A2BE2)](#certificate)
 
@@ -110,7 +110,7 @@ Idle cash earns 6.5% a year.
 
 ### Strategy comparison
 
-*Static* uses one frozen model. *Walk-forward* refits every six months. Full output: [`strategy_comparison.csv`](outputs/simulations/strategy_comparison.csv).
+*Static* uses one frozen model. *Walk-forward* refits every six months. Full output: [`strategy_comparison.csv`](nifty-pulse/outputs/simulations/strategy_comparison.csv).
 
 | Strategy | Mode | Gross CAGR | Cost (₹) | Net CAGR | Sharpe | Alpha p-value | Max drawdown |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -238,11 +238,11 @@ Run these inside `nifty-pulse/`, after `python scripts/run_pipeline.py`.
 
 | Notebook | Covers |
 | :--- | :--- |
-| [01 Data exploration](notebooks/01_data_exploration.ipynb) | Missing data, sectors, benchmark and VIX history |
-| [02 Feature engineering](notebooks/02_feature_engineering.ipynb) | Targets, correlations, look-ahead check |
-| [03 Modeling](notebooks/03_modeling.ipynb) | ROC, calibration, importances, error audit |
-| [04 Strategy simulation](notebooks/04_strategy_simulation.ipynb) | Equity, drawdown, cost sensitivity |
-| [05 End to end](notebooks/05_end_to_end.ipynb) | Full run with configurable settings |
+| [01 Data exploration](nifty-pulse/notebooks/01_data_exploration.ipynb) | Missing data, sectors, benchmark and VIX history |
+| [02 Feature engineering](nifty-pulse/notebooks/02_feature_engineering.ipynb) | Targets, correlations, look-ahead check |
+| [03 Modeling](nifty-pulse/notebooks/03_modeling.ipynb) | ROC, calibration, importances, error audit |
+| [04 Strategy simulation](nifty-pulse/notebooks/04_strategy_simulation.ipynb) | Equity, drawdown, cost sensitivity |
+| [05 End to end](nifty-pulse/notebooks/05_end_to_end.ipynb) | Full run with configurable settings |
 
 ## Web workbench
 
@@ -258,7 +258,7 @@ The workbench uses its own snapshot in `src/data/` and a simplified browser simu
 
 ## Testing and automation
 
-[GitHub Actions](../.github/workflows/ci.yml) runs on pushes to `main` and on pull requests.
+[GitHub Actions](.github/workflows/ci.yml) runs on pushes to `main` and on pull requests.
 
 | Suite | Checks |
 | :--- | :--- |
@@ -319,7 +319,7 @@ See [CHANGES.md](CHANGES.md) for the change history.
 
 ## License
 
-The source code is released under the [MIT License](../LICENSE).
+The source code is released under the [MIT License](LICENSE).
 
 The license does not cover third-party material, including market data from Yahoo Finance, World Bank data, the bundled fonts, or the course certificate. Each remains under its own terms.
 
