@@ -248,12 +248,9 @@ The React and TypeScript app explores the published results in the browser: stra
 
 ```bash
 # from the repository root
-npm install --legacy-peer-deps
+npm install
 npm run dev                      # http://localhost:3000
 ```
-
-> [!NOTE]
-> `--legacy-peer-deps` is needed because the pinned `esbuild` range conflicts with what Vite 8 expects.
 
 The workbench uses its own snapshot in `src/data/` and a simplified browser simulator, so its what-if figures can differ from the Python tables above.
 
