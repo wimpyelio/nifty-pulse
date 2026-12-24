@@ -10,10 +10,10 @@
 [![React 19](https://img.shields.io/badge/React-19-087EA4?logo=react&logoColor=white)](../package.json)
 [![TypeScript 7](https://img.shields.io/badge/TypeScript-7-3178C6?logo=typescript&logoColor=white)](../tsconfig.json)
 [![Vite 8](https://img.shields.io/badge/Vite-8-646CFF?logo=vite&logoColor=white)](../vite.config.ts)
-[![Live demo](https://img.shields.io/badge/Netlify-live%20demo-00AD9F?logo=netlify&logoColor=white)](https://nifty-pulse.netlify.app/)
-[![DataTalksClub SMA Zoomcamp](https://img.shields.io/badge/DataTalksClub-SMA%20Zoomcamp-8A2BE2)](#author)
+[![Live demo](https://img.shields.io/badge/Vercel-live%20demo-000000?logo=vercel&logoColor=white)](https://nifty-pulse-three.vercel.app/)
+[![DataTalksClub SMA Zoomcamp](https://img.shields.io/badge/DataTalksClub-SMA%20Zoomcamp-8A2BE2)](#certificate)
 
-**[Live workbench](https://nifty-pulse.netlify.app/)** · **[Results](#results)** · **[Quick start](#quick-start)** · **[Notebooks](#notebooks)** · **[Limitations](#limitations)**
+**[Live workbench](https://nifty-pulse-three.vercel.app/)** · **[Results](#results)** · **[Quick start](#quick-start)** · **[Notebooks](#notebooks)** · **[Limitations](#limitations)**
 
 > [!IMPORTANT]
 > Educational research only, not investment advice. All results are historical simulations.
@@ -42,6 +42,8 @@ Out-of-sample test: **8 July 2024 to 4 December 2026** (597 trading days), ₹10
 - [Testing and automation](#testing-and-automation)
 - [Project structure](#project-structure)
 - [Limitations](#limitations)
+- [Certificate](#certificate)
+- [License](#license)
 - [Author](#author)
 
 ## Overview
@@ -284,6 +286,7 @@ This is a template and is not installed by the repository. It runs at 17:00 IST 
 ├── public/                    # Fonts and static assets
 ├── deliverables/              # Complete project archive with cached data
 ├── package.json
+├── LICENSE
 └── nifty-pulse/               # Python research project
     ├── src/                   # Download, features, models, strategies, metrics
     ├── scripts/run_pipeline.py
@@ -303,6 +306,22 @@ See [CHANGES.md](CHANGES.md) for the change history.
 4. **Costs.** Frequent rebalancing consumes most of the gross return.
 5. **Stop-loss gaps.** Real overnight gaps can fill below the −4% level.
 6. **Weak signal.** Low AUC and insignificant alpha mean these results do not demonstrate a tradable edge.
+
+## Certificate
+
+<p align="center">
+    <a href="https://datatalks.club/certificates/sma-zoomcamp/2026/a22f66652ba4d6cae5b8ec9f5ddf07162fb48a1f">
+        <img src="https://certificate.datatalks.club/sma-zoomcamp/2026/a22f66652ba4d6cae5b8ec9f5ddf07162fb48a1f.png" alt="Stock Markets Analytics Zoomcamp 2026 certificate from DataTalks.Club" width="480">
+    </a>
+    <br>
+    <sub>Stock Markets Analytics Zoomcamp 2026, DataTalks.Club. Click the certificate to verify it.</sub>
+</p>
+
+## License
+
+The source code is released under the [MIT License](../LICENSE).
+
+The license does not cover third-party material, including market data from Yahoo Finance, World Bank data, the bundled fonts, or the course certificate. Each remains under its own terms.
 
 ## Author
 
