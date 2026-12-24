@@ -69,6 +69,56 @@ flowchart LR
     F --> G["React workbench"]
 ```
 
+<details>
+<summary><b>Detailed architecture</b></summary>
+
+```mermaid
+flowchart TB
+    subgraph S1["1. Data: data_download.py"]
+        A1["Yahoo Finance<br/>55 stocks, Nifty 50, VIX, macro"]
+        A2["World Bank<br/>India CPI and GDP"]
+        A3["Price adjustment and local cache"]
+        A1 --> A3
+        A2 --> A3
+    end
+
+    subgraph S2["2. Features: features.py"]
+        B1["138,784 rows, 68 active inputs"]
+        B2["Target: beats Nifty over 5 days"]
+    end
+
+    subgraph S3["3. Modeling: models.py"]
+        C1["Train: 2016 to 2022<br/>4-fold time-series CV"]
+        C2["Validation: 2023 to mid-2024<br/>choose model and threshold"]
+        C3["Test: July 2024 to December 2026"]
+        C1 -->|"5-day gap"| C2
+        C2 -->|"5-day gap"| C3
+    end
+
+    subgraph S4["4. Simulation: strategies.py"]
+        D1["3 ML strategies"]
+        D2["Nifty timing baseline, no ML"]
+        D3["Capital: ₹10 lakh<br/>Cost: 15 bps per side"]
+        D1 --> D3
+        D2 --> D3
+    end
+
+    subgraph S5["5. Reporting: metrics.py"]
+        E1["CAGR, Sharpe, alpha, drawdown"]
+        E2["Regimes and Monte Carlo"]
+    end
+
+    S1 --> S2
+    S2 --> S3
+    S3 --> S4
+    S4 --> S5
+    S5 --> W["React workbench<br/>uses its own result snapshot"]
+```
+
+Walk-forward mode repeats model selection every six months using only earlier data.
+
+</details>
+
 ### Leakage controls
 
 | Split | Window | Rows | Purpose |
@@ -250,9 +300,12 @@ The React and TypeScript app explores the published results in the browser: stra
 
 ```bash
 # from the repository root
-npm install
+npm install --legacy-peer-deps
 npm run dev                      # http://localhost:3000
 ```
+
+> [!NOTE]
+> `--legacy-peer-deps` is needed because the pinned `esbuild` range conflicts with what Vite 8 expects.
 
 The workbench uses its own snapshot in `src/data/` and a simplified browser simulator, so its what-if figures can differ from the Python tables above.
 
@@ -310,11 +363,11 @@ See [CHANGES.md](CHANGES.md) for the change history.
 ## Certificate
 
 <p align="center">
-    <a href="https://datatalks.club/certificates/sma-zoomcamp/2026/a22f66652ba4d6cae5b8ec9f5ddf07162fb48a1f">
-        <img src="https://certificate.datatalks.club/sma-zoomcamp/2026/a22f66652ba4d6cae5b8ec9f5ddf07162fb48a1f.png" alt="Stock Markets Analytics Zoomcamp 2026 certificate from DataTalks.Club" width="480">
-    </a>
-    <br>
-    <sub>Stock Markets Analytics Zoomcamp 2026, DataTalks.Club. Click the certificate to verify it.</sub>
+  <a href="https://datatalks.club/certificates/sma-zoomcamp/2026/a22f66652ba4d6cae5b8ec9f5ddf07162fb48a1f">
+    <img src="https://certificate.datatalks.club/sma-zoomcamp/2026/a22f66652ba4d6cae5b8ec9f5ddf07162fb48a1f.png" alt="Stock Markets Analytics Zoomcamp 2026 certificate from DataTalks.Club" width="480">
+  </a>
+  <br>
+  <sub>Stock Markets Analytics Zoomcamp 2026, DataTalks.Club. Click the certificate to verify it.</sub>
 </p>
 
 ## License
